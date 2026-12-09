@@ -73,19 +73,38 @@ def scan_duplicates(root: Path, apply: bool = False):
         for cluster in clusters:
             if len(cluster) < 2:
                 continue
-            cluster.sort(key=lambda b: (b['is_favorite'] or 0, b['quality_score'] or 0,
-                                         b['word_count'] or 0), reverse=True)
-            # 字数差不超过 20% 才算重复
-            best = cluster[0]
-            dups = []
-            for b in cluster[1:]:
-                wc1 = best['word_count'] or 1
-                wc2 = b['word_count'] or 1
-                if abs(wc1 - wc2) / max(wc1, wc2) < 0.20:
-                    dups.append(b)
-                    removed_ids.add(b['id'])
-            if dups:
+            # v4.7 修复：以前整组只挑字数最长的一本当基准、其余每本都只跟这一本比字数差——
+            # 组里混进一本差距很大的"完结版/合集"会把基准抢走，导致组内真正接近的那几本
+            # 互相从没被比较过，反而漏判。改成组内两两比较字数接近度（并查集）自动聚小组。
+            n = len(cluster)
+            parent = list(range(n))
+            def find(x):
+                while parent[x] != x:
+                    parent[x] = parent[parent[x]]
+                    x = parent[x]
+                return x
+            def union(x, y):
+                rx, ry = find(x), find(y)
+                if rx != ry:
+                    parent[ry] = rx
+            for i in range(n):
+                for j in range(i + 1, n):
+                    wc1 = cluster[i]['word_count'] or 1
+                    wc2 = cluster[j]['word_count'] or 1
+                    if abs(wc1 - wc2) / max(wc1, wc2) < 0.20:
+                        union(i, j)
+            sub = defaultdict(list)
+            for i in range(n):
+                sub[find(i)].append(cluster[i])
+            for members in sub.values():
+                if len(members) < 2:
+                    continue
+                members.sort(key=lambda b: (b['is_favorite'] or 0, b['quality_score'] or 0,
+                                             b['word_count'] or 0), reverse=True)
+                best, dups = members[0], members[1:]
                 groups['title'].append({'keep': best, 'remove': dups})
+                for b in dups:
+                    removed_ids.add(b['id'])
 
     print(f'   发现 {len(groups["title"])} 组书名相似重复')
 
@@ -178,9 +197,28 @@ def scan_duplicates(root: Path, apply: bool = False):
 
 
 def _cluster_by_title(books):
-    """把同作者的书按书名相似度聚类"""
+    """把同作者的书按书名相似度聚类。
+
+    v4.8.22 原来每两本都比一次、而且每次都重新规范化书名（4 个正则）：同一作者 4000 本要 18 秒，
+    「佚名」名下上万本时要跑十几分钟、第二层第三层各跑一遍，整个服务卡住。
+    现在先把每本的规范化书名算一次，再建「书名的每一段子串 → 哪几本」的索引：
+    能聚到一起的两本，书名要么相同、要么一个包含另一个，所以只需要看索引里撞上的那几本。
+    聚类规则和顺序跟原来一模一样（按原顺序，前面的书先挑、挑走的后面不再参与），只是不再白比。"""
     if not books:
         return []
+    norm = [_norm_title(b['title']) for b in books]
+    exact = defaultdict(list)          # 规范化书名 → 下标
+    sub = defaultdict(list)            # 书名里长度 ≥2 的子串 → 下标（找「包含我」的书）
+    for i, t in enumerate(norm):
+        exact[t].append(i)
+        if len(t) >= 2:
+            seen = set()
+            for a in range(len(t)):
+                for b_ in range(a + 2, len(t) + 1):
+                    piece = t[a:b_]
+                    if piece not in seen:
+                        seen.add(piece)
+                        sub[piece].append(i)
     clusters = []
     used = set()
     for i, b1 in enumerate(books):
@@ -188,17 +226,60 @@ def _cluster_by_title(books):
             continue
         cluster = [b1]
         used.add(i)
-        t1 = _norm_title(b1['title'])
-        for j, b2 in enumerate(books[i+1:], i+1):
-            if j in used:
+        t1 = norm[i]
+        cand = set(exact[t1])
+        if len(t1) >= 2:
+            cand.update(sub.get(t1, ()))                     # 书名包含 t1 的
+            for a in range(len(t1)):                         # t1 包含的（t1 的子串恰好是别人的整个书名）
+                for b_ in range(a + 2, len(t1) + 1):
+                    cand.update(exact.get(t1[a:b_], ()))
+        for j in sorted(cand):
+            if j <= i or j in used:
                 continue
-            t2 = _norm_title(b2['title'])
-            if t1 == t2 or (len(t1) >= 2 and len(t2) >= 2 and (t1 in t2 or t2 in t1)):
+            t2 = norm[j]
+            b2 = books[j]
+            if t1 == t2 or (len(t1) >= 2 and len(t2) >= 2 and (t1 in t2 or t2 in t1)
+                            and not _is_sequel_diff(t1, t2) and _same_book_extra(t1, t2, b1, b2)):
                 cluster.append(b2)
                 used.add(j)
         if len(cluster) >= 2:
             clusters.append(cluster)
     return clusters
+
+
+# 书名多出来的部分像「第二部 / 2 / 下 / 续 / 外传」：这是续作或分册，不是副本。
+# 原来「某书」和「某书2」只要字数差不到 20% 就会被判重，把第二部清进隔离区。
+_SEQUEL = re.compile(r'(\d|[一二三四五六七八九十百]+[部卷册季篇]|第.+[部卷册季篇章]|[上中下]$|^[上中下]|续|外传|前传|后传|番外|新传|二|三|终)')
+
+
+def _is_sequel_diff(t1: str, t2: str) -> bool:
+    short, long_ = (t1, t2) if len(t1) <= len(t2) else (t2, t1)
+    extra = long_.replace(short, '', 1)
+    return bool(extra) and bool(_SEQUEL.search(extra))
+
+
+# 多出来的部分只是版本 / 状态 / 作者这类杂质，才算同一本书。
+_EXTRA_NOISE = re.compile(r'(?:by|作者|著|全|完|终|新版?|旧版?|修|校对?|未删减?|无删减?|删减|精修|出书|实体|网络|版|'
+                          r'合订|全集|txt|[\d_\-—·.,，、:：+~～!！?？\s])+', re.I)
+
+
+def _same_book_extra(t1: str, t2: str, b1=None, b2=None) -> bool:
+    """一个书名包含另一个时，多出来的那截是不是杂质。
+    原来只要包含就算同一本（再看字数差 20%）：同一作者的《春天》和《春天的故事》字数相近就会被判重。
+    现在：多出来的是版本词 / 作者名 → 同一本；是别的字 → 只有字数几乎一样（差 2% 以内）才算。"""
+    short, long_ = (t1, t2) if len(t1) <= len(t2) else (t2, t1)
+    extra = long_.replace(short, '', 1)
+    if not extra:
+        return True
+    for b in (b1, b2):
+        a = ((b or {}).get('author') or '').strip().lower()
+        if len(a) >= 2:
+            extra = extra.replace(a, '')
+    if not extra or _EXTRA_NOISE.fullmatch(extra):
+        return True
+    w1 = (b1 or {}).get('word_count') or 0
+    w2 = (b2 or {}).get('word_count') or 0
+    return w1 > 0 and w2 > 0 and abs(w1 - w2) / max(w1, w2) < 0.02
 
 
 def _norm_title(t):

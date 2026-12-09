@@ -1,3 +1,20 @@
+// iPhone / iPad 不触发 dblclick，项目里「双击标题编辑」「双击书名进搜索」等 7 处在手机平板上全部无效。
+// 这里把同一元素上 320ms 内的两次轻点转成 dblclick（只在 iOS 上做，安卓 Chrome 自己会发，避免触发两次）
+(function(){
+  var iOS=/iP(hone|ad|od)/.test(navigator.userAgent)||(navigator.platform==='MacIntel'&&navigator.maxTouchPoints>1);
+  if(!iOS||window.__lbDblTap)return;window.__lbDblTap=1;
+  var last=0,lt=null,lx=0,ly=0;
+  document.addEventListener('touchend',function(e){
+    var t=e.target,now=Date.now(),p=e.changedTouches&&e.changedTouches[0];if(!p)return;
+    if(lt===t&&now-last<320&&Math.abs(p.clientX-lx)<24&&Math.abs(p.clientY-ly)<24){
+      last=0;lt=null;t.dispatchEvent(new MouseEvent('dblclick',{bubbles:true,cancelable:true,clientX:p.clientX,clientY:p.clientY}));
+    }else{last=now;lt=t;lx=p.clientX;ly=p.clientY;}
+  },{passive:true});
+})();
+// 服务端会在 <head> 注入 mlFeather / mlDock（routes/prefs.py）。旧版服务端还在跑、页面却是新的时没有注入，
+// 页面一调用就报错，书房整页「加载失败」。这里给不依赖注入的兜底：羽化=清遮罩，停靠=什么都不做。
+if(typeof window.mlFeather!=='function')window.mlFeather=function(el){if(el){el.style.maskImage=el.style.webkitMaskImage='';}};
+if(typeof window.mlDock!=='function')window.mlDock=function(){};
 
 // ===== 版本标记：F12 控制台看到这行 = 加载的是新版(v3.69.1：上限按模型自适应+音频空间感)；看不到就是旧 exe 或浏览器缓存 =====
 // 版本规则：加功能升次版本(3.64→3.65)，修 bug 升补丁号(3.65.0→3.65.1)
@@ -74,6 +91,7 @@ function _syncOptRow(rowId,val){
 }
 async function loadPrefs(){
   try{PREFS=await (await fetch('/api/reading-prefs')).json();}catch(e){PREFS={};console.warn('阅读偏好加载失败',e);}
+  setTimeout(()=>{try{autoPlayBookAmb();}catch(e){}},0);
   if(PREFS.skin)applySkin(PREFS.skin);
   if(PREFS.fontsize)setFontSize(PREFS.fontsize,true);
   if(PREFS.lineheight){
@@ -500,8 +518,24 @@ function bindEvents(){
   if(_selMenuEl)_selMenuEl.addEventListener('pointerdown',()=>{const r=selectionCharRange();if(r){selCharRange=r;selText=r.text.trim();}},true);
 }
 let _selMenuTouchTimer=null;
+// 选区菜单：一次性绑定（菜单内容每次重建，事件挂在菜单容器上）
+(function bindSelMenuOnce(){
+  const menu=document.getElementById('sel-menu');
+  if(!menu||menu._bound)return; menu._bound=true;
+  menu.addEventListener('pointerdown',ev=>{
+    const dot=ev.target.closest('[data-hl]'), act=ev.target.closest('[data-hl-act]');
+    if(!dot&&!act)return;
+    ev.preventDefault(); ev.stopPropagation();      // 桌面上保住选区；阻止外层把菜单关掉
+    _selMenuBusy=Date.now();
+    if(dot)addHighlight(dot.dataset.hl);
+    else if(act.dataset.hlAct==='note')addHlNote();
+    else copyText();
+  });
+})();
+let _selMenuBusy=0;
 function scheduleSelMenuTouch(){
   if(!IS_TOUCH)return;
+  if(Date.now()-_selMenuBusy<600)return;   // 刚点过菜单，选区是被这次点击清掉的，别去收菜单
   clearTimeout(_selMenuTouchTimer);
   _selMenuTouchTimer=setTimeout(()=>{
     const s=window.getSelection();
@@ -924,7 +958,8 @@ function bindProgressSeek(){
   const bar=document.getElementById('read-progress');
   if(!bar||bar._seekBound)return; bar._seekBound=true;
   let dragging=false;
-  const pctFromX=x=>{const r=bar.getBoundingClientRect();return Math.max(0,Math.min(1,(x-r.left)/Math.max(r.width,1)));};
+  // 进度条有左右内边距（呼出菜单时），按内容区算百分比，拖到两端才是 0% / 100%
+  const pctFromX=x=>{const r=bar.getBoundingClientRect(),cs=getComputedStyle(bar),pl=parseFloat(cs.paddingLeft)||0,pr=parseFloat(cs.paddingRight)||0;return Math.max(0,Math.min(1,(x-r.left-pl)/Math.max(r.width-pl-pr,1)));};
   const preview=p=>{const f=document.getElementById('read-progress-fill');if(f)f.style.width=(p*100).toFixed(1)+'%';const pill=document.getElementById('read-pct');if(pill)pill.textContent=Math.round(p*100)+'%';};
   bar.addEventListener('pointerdown',e=>{dragging=true;bar.classList.add('seeking');try{bar.setPointerCapture(e.pointerId);}catch(_){}preview(pctFromX(e.clientX));e.preventDefault();});
   bar.addEventListener('pointermove',e=>{if(dragging)preview(pctFromX(e.clientX));});
@@ -1000,14 +1035,19 @@ function selectionCharRange(){
 }
 function onSelection(){const r=selectionCharRange();if(r){selText=r.text.trim();selCharRange=r;}}
 function showSelMenu(e){
+  // 点的是菜单本身（颜色点 / 笔记 / 复制）：不要重新判断选区。
+  // 手机上手指一碰菜单，系统就先把选区清掉了，原来这里会把菜单收起，点击落空 → 划不了线。
+  if(e&&e.target&&e.target.closest&&e.target.closest('#sel-menu'))return;
   setTimeout(()=>{
     const s=window.getSelection();
     const menu=document.getElementById('sel-menu');
     if(!s||!s.toString().trim()){menu.classList.remove('show');return;}
     selCharRange=selectionCharRange();
     selText=s.toString().trim();
-    menu.innerHTML=HL_COLORS.map(([c,hex])=>`<span class="color-dot" style="background:${hex}" onclick="addHighlight('${c}')"></span>`).join('')
-      +'<button onclick="addHlNote()">笔记</button><button onclick="copyText()">复制</button>';
+    // 用 pointerdown 触发而不是 click：选区在弹菜单时已经存进 selCharRange，
+    // 按下那一刻就执行，不依赖「抬手时选区还在」——手机上抬手前选区往往已被系统清掉。
+    menu.innerHTML=HL_COLORS.map(([c,hex])=>`<span class="color-dot" style="background:${hex}" data-hl="${c}"></span>`).join('')
+      +'<button data-hl-act="note">笔记</button><button data-hl-act="copy">复制</button>';
     if(IS_TOUCH){
       // 手机/平板：停靠屏幕底部正中（大按钮），避开系统紧贴选区的“拷贝/查询”原生菜单——浮在选区旁会被它盖住、点不到
       menu.classList.add('docked');
@@ -1055,6 +1095,14 @@ async function addHlNote(){
   toggleDrawer('list');curListTab='marks';switchListTab('marks');
   setTimeout(()=>{const ta=document.getElementById('hl-note-'+res.id);if(ta){ta.focus();autoGrow(ta);}},60);
 }
+// 划线笔记边写边存（手机上关抽屉、锁屏不会触发 blur，原来写的内容会丢）
+const _hlNoteTimers={};
+function _hlNoteSoon(id,ta){clearTimeout(_hlNoteTimers[id]);_hlNoteTimers[id]=setTimeout(()=>{delete _hlNoteTimers[id];
+  const v=ta.value;const h=highlights.find(x=>x.id===id);if(h)h.note=v;
+  fetch('/api/highlights/'+id,{method:'PATCH',headers:{'Content-Type':'application/json'},body:JSON.stringify({note:v}),keepalive:true}).catch(()=>{});},800);}
+document.addEventListener('visibilitychange',()=>{if(document.visibilityState!=='hidden')return;
+  for(const id in _hlNoteTimers){const ta=document.getElementById('hl-note-'+id);clearTimeout(_hlNoteTimers[id]);delete _hlNoteTimers[id];
+    if(ta)fetch('/api/highlights/'+id,{method:'PATCH',headers:{'Content-Type':'application/json'},body:JSON.stringify({note:ta.value}),keepalive:true}).catch(()=>{});}});
 // 每条划线的列表项：默认只有「编辑/删除」+ 点正文跳转；点编辑才展开笔记框和改色
 let editingHlId=null;
 function hlItemHtml(h){
@@ -1063,7 +1111,7 @@ function hlItemHtml(h){
     const colors=HL_COLORS.map(([c,hex])=>`<span class="li-cdot${h.color===c?' on':''}" style="background:${hex}" onclick="setHlColor(${h.id},'${c}')"></span>`).join('');
     return `<div class="list-item hl-item editing">
       <div class="li-title hl-${h.color}" onclick="jumpTo(${pos})">${escapeHtml(h.text)}</div>
-      <textarea class="hl-note-input" id="hl-note-${h.id}" placeholder="写点笔记…（清空＝删掉笔记）" oninput="autoGrow(this)" onblur="saveHlNote(${h.id},this.value)">${escapeHtml(h.note||'')}</textarea>
+      <textarea class="hl-note-input" id="hl-note-${h.id}" placeholder="笔记" oninput="autoGrow(this);_hlNoteSoon(${h.id},this)" onblur="saveHlNote(${h.id},this.value)">${escapeHtml(h.note||'')}</textarea>
       <div class="hl-edit-row"><div class="li-colors">${colors}</div><span class="hl-act done" onclick="saveHlNote(${h.id},document.getElementById('hl-note-${h.id}').value).then(finishEditHl)">完成</span></div>
     </div>`;
   }
@@ -1095,7 +1143,16 @@ async function setHlColor(id,color){
   repaintHighlights();
   if(curListTab==='marks')renderMarks(document.getElementById('list-body'));
 }
-function copyText(){navigator.clipboard&&navigator.clipboard.writeText(selText);document.getElementById('sel-menu').classList.remove('show');toast('已复制');}
+function copyText(){
+  const text=selText||'';
+  document.getElementById('sel-menu').classList.remove('show');
+  // 手机走局域网 http 时 navigator.clipboard 不存在（只在 https / localhost 可用），原来照样提示「已复制」其实没复制
+  const fallback=()=>{try{const ta=document.createElement('textarea');ta.value=text;ta.setAttribute('readonly','');
+    ta.style.cssText='position:fixed;left:-9999px;top:0;opacity:0';document.body.appendChild(ta);ta.select();
+    const ok=document.execCommand('copy');ta.remove();toast(ok?'已复制':'复制失败');}catch(e){toast('复制失败');}};
+  if(navigator.clipboard&&window.isSecureContext)navigator.clipboard.writeText(text).then(()=>toast('已复制'),fallback);
+  else fallback();
+}
 
 // ============ 学习：知识点梳理（选一段 → AI 抓要点，每个点能跳回原文，可存为笔记）============
 let _studyPoints=[], _studyTitle='知识点梳理';
@@ -1129,7 +1186,7 @@ function openStudyModal(loading){
   let m=document.getElementById('study-modal');
   if(!m){
     m=document.createElement('div');m.className='study-modal';m.id='study-modal';
-    m.innerHTML='<div class="sm-panel"><div class="sm-head"><span>知识点梳理</span><button onclick="closeStudyModal()">×</button></div><div class="sm-body" id="sm-body"></div><div class="sm-foot" id="sm-foot"></div></div>';
+    m.innerHTML='<div class="sm-panel"><div class="sm-head"><span>知识点梳理</span><button class="xbtn" onclick="closeStudyModal()">×</button></div><div class="sm-body" id="sm-body"></div><div class="sm-foot" id="sm-foot"></div></div>';
     m.addEventListener('click',ev=>{if(ev.target===m)closeStudyModal();});
     document.body.appendChild(m);
   }
@@ -1222,7 +1279,7 @@ async function submitQuiz(btn){
 }
 function studyJumpQuiz(qi){const q=_quiz[qi];if(!q)return;closeStudyModal();jumpTo(q.position||0);}
 async function saveWrong(q){
-  const opts=(q.options||[]).map((o,i)=>`${i===q.answer?'✓ ':'　'}${o}`).join('\n');
+  const opts=(q.options||[]).map((o,i)=>`${i===q.answer?'':'　'}${o}`).join('\n');
   const content='选项：\n'+opts+(q.explanation?('\n解析：'+q.explanation):'');
   try{await fetch('/api/notes',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({book_id:bookId,position:q.position||0,title:q.question||'错题',content,source:'quiz_wrong'})});}catch(e){}
 }
@@ -1312,7 +1369,7 @@ function studyModeRangeChanged(){
 }
 function studyModeRun(kind){
   const r=studyModeRange();
-  if(!(r.end>r.start)){toast('范围为空，请先选范围');return;}
+  if(!(r.end>r.start)){toast('范围为空');return;}
   closeStudyMode();
   if(kind==='quiz')studyQuiz(r.start,r.end);
   else studyOutline(r.start,r.end,kind);   // 'points' 或 'structure'
@@ -1453,15 +1510,15 @@ function renderMarks(body){
   (bookmarks||[]).forEach(b=>items.push({pos:b.position||0, html:
     `<div class="list-item" onclick="jumpTo(${b.position})"><span class="li-del" onclick="event.stopPropagation();delBookmark(${b.id})">删除</span><div class="li-title li-bm">${escapeHtml(b.label||'书签')}</div><div class="li-sub">${b.percentage}%</div></div>`}));
   (highlights||[]).forEach(h=>items.push({pos:(h.start!=null?h.start:h.position)||0, html: hlItemHtml(h)}));
-  if(!items.length){body.innerHTML='<div class="li-sub" style="padding:10px">还没有书签或划线。正文里选中句子可划线、写笔记；点底部「书签」可加书签。</div>';return;}
+  if(!items.length){body.innerHTML='<div class="li-sub" style="padding:10px">暂无</div>';return;}
   items.sort((a,b)=>a.pos-b.pos);
   body.innerHTML=items.map(i=>i.html).join('');
 }
 function renderToc(body){
   if(bookExt==='epub'&&epubBook){body.innerHTML='<div class="li-sub" style="padding:10px">epub 目录见下</div>';return;}
-  if(bookExt==='pdf'){body.innerHTML='<div class="li-sub" style="padding:10px">PDF 用的是浏览器自带查看器，目录/书签暂时接不上，直接在上面翻页就好。</div>';return;}
+  if(bookExt==='pdf'){body.innerHTML='<div class="li-sub" style="padding:10px">PDF 无目录</div>';return;}
   const toc=buildToc(bookText);
-  if(!toc.length){body.innerHTML='<div class="li-sub" style="padding:10px">这本书没有章节标记，也太短，无法生成目录。</div>';return;}
+  if(!toc.length){body.innerHTML='<div class="li-sub" style="padding:10px">暂无</div>';return;}
   // 找当前正在读的章节：起点 pos 不超过当前阅读位置的最后一个
   let curIdx=-1;
   for(let i=0;i<toc.length;i++){ if(toc[i].pos<=curPos) curIdx=i; else break; }
@@ -1535,7 +1592,7 @@ async function renderNotes(body){
   const all=r.notes||[];
   const notes=all.filter(n=>n.source!=='quiz_wrong');   // 错题单独进错题本，不混在笔记里
   const wrongCount=all.length-notes.length;
-  let html='<div class="note-add-bar"><button class="note-add-btn" onclick="openNoteEditor()">＋ 写笔记</button>'+
+  let html='<div class="note-add-bar"><button class="note-add-btn" onclick="openNoteEditor()">＋</button>'+
     (wrongCount?`<button class="note-add-btn wrong-entry" onclick="renderWrongBook(document.getElementById('list-body'))">错题本（${wrongCount}）</button>`:'')+'</div>';
   if(notes.length){
     html+='<div class="note-cards">'+notes.map(n=>{
@@ -1543,7 +1600,7 @@ async function renderNotes(body){
       return `<div class="note-card"><span class="note-card-del" onclick="event.stopPropagation();delNote(${n.id})">×</span>${img}${n.title?`<div class="note-card-title">${escapeHtml(n.title)}</div>`:''}<div class="note-card-body" onclick="jumpTo(${n.position})">${escapeHtml(n.content||'')}</div></div>`;
     }).join('')+'</div>';
   }else{
-    html+='<div class="li-sub" style="padding:10px">还没有笔记，点上面写一条，可以配图做成手账</div>';
+    html+='<div class="li-sub" style="padding:10px">暂无</div>';
   }
   body.innerHTML=html;
 }
@@ -1559,7 +1616,7 @@ async function renderWrongBook(body){
         <div class="note-card-body" style="white-space:pre-wrap" onclick="jumpTo(${n.position})">${escapeHtml(n.content||'')}</div>
       </div>`).join('')+'</div>';
   }else{
-    html+='<div class="li-sub" style="padding:10px">错题本是空的。选一段正文点「自测」，答错的会自动收进来</div>';
+    html+='<div class="li-sub" style="padding:10px">暂无</div>';
   }
   body.innerHTML=html;
 }
@@ -1968,7 +2025,7 @@ function renderAmbList(){
     return saved.concat(ids.filter(i=>!saved.includes(i)));
   };
   let h=`<div class="amb-toolrow"><span style="margin-right:auto"></span>
-    ${_ambEdit?`<button class="amb-mini" onclick="ambNewGroup()">＋分组</button>`:''}
+    ${_ambEdit?`<button class="amb-mini" onclick="ambNewGroup()">＋</button>`:''}
     <button class="amb-mini" onclick="ambEditToggle()">${_ambEdit?'完成':'编辑'}</button></div>`;
   _ambGroups.groups.forEach(g=>{
     const ids=orderOf(g.id,local.filter(x=>inGroup(x.id)===g.id).map(x=>x.id));
@@ -2221,7 +2278,7 @@ function _ambLegacyPlay(id,conf,btn,wrap,e){
     delete ambientEls[id];
     if(btn)btn.classList.remove('on');
     if(wrap){wrap.classList.remove('playing','open');const s=wrap.querySelector('.amb-vol');if(s)s.disabled=true;}
-    if(typeof toast==='function')toast('播放失败，点一下页面再试');
+    if(typeof toast==='function')toast('播放失败');
   });
 }
 function setAmbItemVol(id,v){
@@ -2283,7 +2340,9 @@ function _saveAmbPresets(list){PREFS.ambientPresets=JSON.stringify(list);savePre
 function renderAmbPresets(){
   const box=document.getElementById('amb-presets');if(!box)return;
   const list=getAmbPresets();
-  const chips=list.map((p,i)=>`<span class="amb-pchip" onclick="applyAmbPreset(${i})" title="点一下应用这套组合">${escAmb(p.name)}<button class="apc-del" onclick="event.stopPropagation();delAmbPreset(${i})" title="删除">×</button></span>`).join('');
+  const bound=_bookAmbName();
+  // 每个组合前面一个小书签：点亮＝这本书的专属声音，下次打开这本书自动放
+  const chips=list.map((p,i)=>`<span class="amb-pchip${p.name===bound?' bound':''}" onclick="applyAmbPreset(${i})" title="${escAmb(p.name)}"><button class="apc-bind" onclick="event.stopPropagation();toggleBookAmb(${i})" title="本书专属"><svg viewBox="0 0 24 24"><path d="M5 2h14a1 1 0 0 1 1 1v19.14a.5.5 0 0 1-.77.42L12 17.72l-7.23 4.84a.5.5 0 0 1-.77-.42V3a1 1 0 0 1 1-1Z"/></svg></button>${escAmb(p.name)}<button class="apc-del" onclick="event.stopPropagation();delAmbPreset(${i})" title="删除">×</button></span>`).join('');
   box.innerHTML=`<div class="amb-plabel">我的组合</div><div class="amb-prow">${chips}<button class="amb-psave" onclick="saveCurrentAmbPreset()" title="把当前播放的存成组合">＋</button></div>`;
 }
 function _snapshotAmb(){   // 抓当前在播的每个音 + 它四个滑块的值
@@ -2304,6 +2363,24 @@ function saveCurrentAmbPreset(){
   list.push({name:(name.trim()||('组合'+(list.length+1))),sounds});
   _saveAmbPresets(list);renderAmbPresets();
   if(typeof toast==='function')toast('已存组合');
+}
+// ── 每本书的专属声音：书 id → 组合名，存在 reading_prefs（服务端，跨设备同步）──
+function _bookAmbMap(){try{return PREFS.ambientByBook?JSON.parse(PREFS.ambientByBook):{};}catch(e){return {};}}
+function _bookAmbName(){return _bookAmbMap()[String(bookId)]||'';}
+function toggleBookAmb(i){
+  const p=getAmbPresets()[i];if(!p||!bookId)return;
+  const m=_bookAmbMap();
+  if(m[String(bookId)]===p.name)delete m[String(bookId)];else m[String(bookId)]=p.name;
+  PREFS.ambientByBook=JSON.stringify(m);savePref('ambientByBook',PREFS.ambientByBook);
+  renderAmbPresets();
+  if(typeof toast==='function')toast(m[String(bookId)]?'已设为本书专属':'已取消');
+}
+// 打开书时自动放专属组合。浏览器不允许没有用户操作就出声，所以等第一次点击/按键再起
+function autoPlayBookAmb(){
+  const name=_bookAmbName();if(!name)return;
+  const i=getAmbPresets().findIndex(p=>p.name===name);if(i<0)return;
+  const go=()=>{document.removeEventListener('pointerdown',go,true);document.removeEventListener('keydown',go,true);applyAmbPreset(i);};
+  document.addEventListener('pointerdown',go,true);document.addEventListener('keydown',go,true);
 }
 function delAmbPreset(i){
   const list=getAmbPresets();if(i<0||i>=list.length)return;
@@ -2429,11 +2506,9 @@ function applyDeskAdjust(){
     if(a.temp)f.push(a.temp>0?`sepia(${Math.min(60,a.temp)}%)`:`hue-rotate(${a.temp}deg)`);
     if(a.fade>0)f.push(`grayscale(${a.fade}%)`);
     el.style.filter=f.join(' ');
-    if(a.feather>0){                                       // 羽化=把"向正文淡出"的起点往回收（0=默认从60%开始淡）
-      const stop=Math.max(8,78-a.feather);
-      const m=`linear-gradient(${dir},#000 ${stop}%,transparent)`;
-      el.style.webkitMaskImage=m;el.style.maskImage=m;
-    }else{el.style.webkitMaskImage='';el.style.maskImage='';}
+    // 羽化=向正文那侧淡出的宽度（全站统一的 mlFeather，见 routes/prefs.py）
+    if(a.feather>0&&window.mlFeather)mlFeather(el,20+a.feather,{side:dir==='90deg'?'right':'left'});
+    else{el.style.webkitMaskImage='';el.style.maskImage='';}
   });
 }
 // 书房页那边一边拖一边调时，已打开的阅读页跟着实时变（storage 事件跨标签页广播）
@@ -2509,11 +2584,11 @@ async function openModelSwitcher(){
   try{prof=((await (await fetch('/api/settings/ai-profiles')).json()).profiles)||[];}catch(e){}
   let host=document.getElementById('model-switch');
   if(!host){host=document.createElement('div');host.id='model-switch';host.className='model-switch';document.body.appendChild(host);}
-  const foot='<div class="ms-foot"><button onclick="closeModelSwitch()">关闭</button></div>';
+  const foot='';const head='<div class="ms-head"><span>切换模型</span><button class="xbtn" onclick="closeModelSwitch()">×</button></div>';
   if(!prof.length){
-    host.innerHTML='<div class="ms-head">切换模型</div><div class="ms-empty">还没有配置档。去设置页测试并保存接口后，这里就能一键切换。</div>'+foot;
+    host.innerHTML=head+'<div class="ms-empty">还没有配置档。去设置页测试并保存接口后，这里就能一键切换。</div>'+foot;
   }else{
-    host.innerHTML='<div class="ms-head">切换模型</div>'+prof.map(p=>`<button class="ms-item${p.active?' on':''}" onclick="activateModel('${(p.name||'').replace(/'/g,"\\'")}')"><b>${escapeHtml(p.name||'')}</b><span>${escapeHtml(p.model||'')}</span>${p.active?'<i>当前</i>':''}</button>`).join('')+foot;
+    host.innerHTML=head+prof.map(p=>`<button class="ms-item${p.active?' on':''}" onclick="activateModel('${(p.name||'').replace(/'/g,"\\'")}')"><b>${escapeHtml(p.name||'')}</b><span>${escapeHtml(p.model||'')}</span>${p.active?'<i>当前</i>':''}</button>`).join('')+foot;
   }
   host.classList.add('show');
 }

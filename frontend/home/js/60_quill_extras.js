@@ -81,7 +81,7 @@ function quillSkinHoverIn(){
   document.querySelectorAll('.qf-flare').forEach(x=>x.remove());
   const r=fab.getBoundingClientRect();
   const f=document.createElement('div');f.className='qf-flare';f.style.pointerEvents='auto';f.style.cursor='pointer';
-  f.title='点一下看节气卡';
+  f.title='节气卡';
   // v4.6.2 修过头了：有连读天数时气泡只剩"连续阅读 N 天"，看着像个纯状态标签，
   // 没有任何"点它有反应"的提示——点进去的节气卡动画其实一直都在，只是气泡不再暗示可以点。
   // 现在两种情况都带上点击提示，只是不再重复节气名和诗句本身。
@@ -350,7 +350,7 @@ async function qhabitLoad(){
   html+=rows.map(h=>{
     const dots='<span class="qh-dots">'+h.last14.map(v=>'<i class="'+(v?'on':'')+'"></i>').join('')+'</span>';
     const fire=h.streak>0?'<span class="qh-fire">'+_FLAME_ICON+h.streak+'</span>':'';
-    const medal=h.medal?'<span title="已达成 '+h.goal+' 天目标">🏅</span>':'';
+    const medal=h.medal?'<span class="hb-medal" title="'+h.goal+' 天"><svg viewBox="0 0 24 24" class="q-ic"><path d="M12 7a8 8 0 1 1 0 16 8 8 0 0 1 0-16Zm0 3.5-1.32 2.68-2.96.43 2.14 2.09-.5 2.94L12 17.25l2.64 1.39-.5-2.94 2.14-2.09-2.96-.43ZM13 1.99h5v3l-1.36 1.14A9.9 9.9 0 0 0 13 5.06Zm-2 0v3.07a9.9 9.9 0 0 0-3.64 1.07L6 4.99v-3Z"/></svg></span>':'';
     const pct=Math.min(100,Math.round(h.streak/(h.goal||21)*100));
     const bar='<div class="qh-bar'+(h.medal?' medal':'')+'" title="向奖牌推进 '+pct+'%"><i style="width:'+pct+'%"></i></div>';
     const btn=h.today?'<button class="qh-btn done" disabled>今日已打卡</button>'

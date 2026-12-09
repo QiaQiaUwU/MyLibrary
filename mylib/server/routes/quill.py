@@ -33,8 +33,12 @@ async def api_quill_chat(request: Request):
         # 从会话历史构造上下文
         stored = get_session_messages(db, session_id)
         history = [{'role': m['role'], 'content': m['content']} for m in stored]
+        was_first_message = (len(stored) == 0)
         # 存用户消息
         user_msg_id = add_message(db, session_id, 'user', msg)
+        if was_first_message:
+            from quill_agent import maybe_autoname_session
+            maybe_autoname_session(db, session_id, msg)
         image = body.get('image') or ''
         result = run_quill(msg, db, cfg, tone, custom, history, interaction_style, image=image)
         # 存 Quill 回复
@@ -297,10 +301,9 @@ async def api_quill_todos():
 @app.post('/api/quill/todos/quick')
 async def api_quill_todo_quick(request: Request):
     """日历「＋待办」的快捷建条：不经过 AI、不花 token，直接落库（对话里说'提醒我…'走的是另一条路 todo_add 工具）。
-    v4.6.23：这条必须注册在 /todos/{tid} 系列路由之前——FastAPI 按注册顺序匹配路由，
+    这条必须注册在 /todos/{tid} 系列路由之前——FastAPI 按注册顺序匹配路由，
     这条之前排在 {tid} 后面，导致 POST /todos/quick 被 {tid:int} 那条先接住，
-    "quick" 没法解析成 int，请求直接在参数校验那一步就炸了，压根走不到这个函数体，
-    这也是 CI 里 test_todo_quick_add_and_edit 报 KeyError: 'ok' 的真正原因。"""
+    "quick" 没法解析成 int，请求直接在参数校验那一步就炸了，压根走不到这个函数体。"""
     from quill_agent import _todo_conn
     from datetime import datetime as _dt
     b = await request.json()

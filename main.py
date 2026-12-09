@@ -36,7 +36,8 @@ ROOT = Path(__file__).resolve().parent
 # 给它们接上一个真实的流（写到日志文件，留个运行记录），就不会崩了。
 if sys.stdout is None or sys.stderr is None:
     try:
-        _logf = open(ROOT / 'mylib_log.txt', 'w', encoding='utf-8', buffering=1)
+        # 查重、去重的子进程（v4.8.24）也会执行到这里：子进程追加写，别把主进程的日志清掉
+        _logf = open(ROOT / 'mylib_log.txt', 'w' if __name__ == '__main__' else 'a', encoding='utf-8', buffering=1)
         if sys.stdout is None:
             sys.stdout = _logf
         if sys.stderr is None:
@@ -99,4 +100,6 @@ def main():
 
 
 if __name__ == '__main__':
+    import multiprocessing
+    multiprocessing.freeze_support()      # 查重、去重在子进程里跑（v4.8.24）；打包成 exe 时没有这句，子进程会再开一遍整个程序
     main()

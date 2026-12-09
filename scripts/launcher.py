@@ -235,29 +235,83 @@ def main():
     port = cfg['server'].get('port', 8765)
     host = cfg['server'].get('host', '0.0.0.0')
 
-    # 端口已被占用 = MyLibrary 已经在跑（上次没退干净）→ 直接打开浏览器连过去，不再重复 bind
-    # （否则 uvicorn 启动失败、闪退，用户以为“打不开，得去任务管理器杀进程”）
-    def _port_alive(p):
-        s = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
-        s.settimeout(0.4)
+    # v4.7：以前只检测"端口有没有人接"——只要有别的服务(哪怕是你别的项目)占了这个端口，
+    # 就被误判成"MyLibrary 已经在跑"，结果扫码/开浏览器连到的其实是别的程序。
+    # 现在先探它是不是真的 MyLibrary（打它自己的 /api/serverinfo，认 version 字段），
+    # 是就复用，不是就说明端口被别的东西占了——自动往上找一个空闲端口，不再假装是自己。
+    def _identify_mylibrary(p):
+        import urllib.request
         try:
-            return s.connect_ex(('127.0.0.1', int(p))) == 0
+            with urllib.request.urlopen(f'http://127.0.0.1:{p}/api/serverinfo', timeout=0.6) as r:
+                data = json.loads(r.read().decode('utf-8', 'ignore'))
+                return data.get('version') if ('lan_url' in data and 'version' in data) else False
         except Exception:
             return False
+
+    def _my_version():
+        try:
+            import _state
+            return getattr(_state, 'APP_VERSION', '')
+        except Exception:
+            return ''
+
+    def _port_free(p):
+        s = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+        s.settimeout(0.3)
+        try:
+            return s.connect_ex(('127.0.0.1', int(p))) != 0
+        except Exception:
+            return True
         finally:
             try:
                 s.close()
             except Exception:
                 pass
-    if _port_alive(port):
-        print('  MyLibrary 已经在运行，直接打开浏览器…')
-        try:
-            webbrowser.open(f'http://127.0.0.1:{port}/')
-        except Exception:
-            pass
-        import time as _t
-        _t.sleep(2)
-        return
+
+    if not _port_free(port):
+        running = _identify_mylibrary(port)
+        # v4.7.5：以前只要是 MyLibrary 就直接复用，不看版本——覆盖升级后再点图标，连上的还是旧进程，
+        # 页面却是从磁盘实时读的新文件，新页面 + 旧服务端 → 书房「加载失败」。版本不同就先让旧的退出。
+        if running and _my_version() and running != _my_version():
+            print(f'  发现旧版本 {running} 还在运行，先关掉它…')
+            try:
+                import urllib.request, time as _t
+                urllib.request.urlopen(urllib.request.Request(f'http://127.0.0.1:{port}/api/shutdown', data=b'{}', method='POST'), timeout=2)
+                for _ in range(20):
+                    _t.sleep(0.25)
+                    if _port_free(port):
+                        break
+            except Exception:
+                pass
+            running = False if _port_free(port) else running
+        if running:
+            print('  MyLibrary 已经在运行，直接打开浏览器…')
+            try:
+                webbrowser.open(f'http://127.0.0.1:{port}/')
+            except Exception:
+                pass
+            import time as _t
+            _t.sleep(2)
+            return
+        # 端口被别的程序占着（不是本项目）——自动往上找一个空闲端口，别硬撞
+        orig_port = port
+        for _try in range(1, 21):
+            cand = orig_port + _try
+            if _port_free(cand):
+                port = cand
+                break
+        else:
+            print(f'  ⚠ 端口 {orig_port} 起连续 20 个都被占用，仍强行使用 {orig_port}（可能会启动失败）')
+        if port != orig_port:
+            print(f'  ⚠ 端口 {orig_port} 被别的程序占用，本次改用 {port}')
+            # v4.7：端口变了浏览器 origin 就跟着变，localStorage(置顶收藏作者等)相当于换了个新的空白档——
+            # 回写配置，下次启动优先复用这个新端口，减少反复漂移
+            try:
+                cfg['server']['port'] = port
+                with open(CONFIG_PATH, 'w', encoding='utf-8') as f:
+                    json.dump(cfg, f, ensure_ascii=False, indent=4)
+            except Exception:
+                pass
 
     # 初始化 Library
     from mylib_core import Library
@@ -293,6 +347,8 @@ def main():
 
 
 if __name__ == '__main__':
+    import multiprocessing
+    multiprocessing.freeze_support()      # 打包成 exe 后查重、去重的子进程靠这句启动（v4.8.24）
     try:
         main()
     except Exception as e:

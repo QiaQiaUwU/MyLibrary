@@ -34,7 +34,7 @@ if "%RC%"=="0" (
 ) else (
   echo Could not create the shortcut automatically ^(error %RC%^).
   echo Create one by hand:  Target = "%PYW%" main.py     Start in = "%WDIR%"
-  echo Or just use the file "MyLibrary.bat" in this folder to start it.
+  echo Or just use the file "Æô¶¯.bat" in this folder to start it.
 )
 echo.
 pause

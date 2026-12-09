@@ -92,7 +92,7 @@ function qcalRenderDetail(){
   const todos=info.todos||[];
   html+=todos.length?todos.map(t=>
     '<div class="qcal-item'+(t.done?' done':'')+'">'+
-      '<a onclick="qcalTodoToggle('+t.id+','+(!t.done)+')">'+(t.done?'✓':'○')+'</a>'+
+      '<a onclick="qcalTodoToggle('+t.id+','+(!t.done)+')">'+(t.done?'':'○')+'</a>'+
       '<span class="qcal-txt" onclick="qcalTodoEdit('+t.id+',\''+esc(t.text).replace(/'/g,'&#39;')+'\')">'+esc(t.text)+
       (t.due&&t.due.length>10?' <i>'+esc(t.due.slice(11))+'</i>':'')+'</span>'+
       '<a class="qcal-del" onclick="qcalTodoDel('+t.id+')">×</a>'+
@@ -101,7 +101,7 @@ function qcalRenderDetail(){
     html+='<div class="qcal-dsub">习惯打卡</div>';
     html+=(info.habits||[]).map(h=>
       '<div class="qcal-item'+(h.done?' done':'')+'">'+
-        '<a'+(_qcalSel===qpToday()?' onclick="qcalHabitCheck('+h.id+')"':'')+'>'+(h.done?'✓':'○')+'</a>'+
+        '<a'+(_qcalSel===qpToday()?' onclick="qcalHabitCheck('+h.id+')"':'')+'>'+(h.done?'':'○')+'</a>'+
         '<span class="qcal-txt">'+esc(h.name)+'</span>'+
       '</div>').join('');
   }

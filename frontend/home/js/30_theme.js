@@ -58,7 +58,7 @@ function saveCurrentScheme(){
   const sc=(getBgMode()==='color')
     ?{name,color:getBgColor(),ang:getBgGradAng(),mist:getBgMist(),spots:getBgSpots(),gstops:getGStops(),gspan:getGSpan(),gshape:getGShape(),veil:getVeil(),pal:getCoverPalette(),tex:getColorTex(),texInt:getColorTexInt()}
     :((((window._themeSlots||{}).bg)||getBgImgUrl())?{name,img:(((window._themeSlots||{}).bg)||getBgImgUrl()),veil:getVeil(),pal:getCoverPalette(),tex:getColorTex(),texInt:getColorTexInt(),gstops:getGStops(),gspan:getGSpan(),gshape:getGShape(),ang:getBgGradAng(),spots:getBgSpots(),mist:getBgMist()}:null);
-  if(!sc){toast('当前是上传的背景图；先选方案或调纯色再存');return;}
+  if(!sc){toast('当前为上传的背景图');return;}
   _schemes.user.push(sc);saveSchemes();renderSchemes();toast('已存为方案');
 }
 function applyScheme(sc){
@@ -396,8 +396,9 @@ function applyBgAdjust(){
     bg.style.transformOrigin=rot?'50% 50%':(px+'% '+py+'%');    // 旋转时以中心为轴（补缩放公式对中心才精确）；不旋转仍以裁切焦点为中心缩放
   }
   bg.style.filter=bgFilterStr();
-  if(feather>0){const m=`radial-gradient(ellipse 118% 118% at ${px}% ${py}%, #000 ${Math.max(0,100-feather)}%, transparent 100%)`;bg.style.webkitMaskImage=m;bg.style.maskImage=m;}
-  else{bg.style.webkitMaskImage='';bg.style.maskImage='';}
+  // v4.7：以前是两段式线性渐变(#000 X%→transparent 100%)，过渡是直线，看起来像一圈硬边而不是"羽化"。
+  // 改成 smoothstep 缓动的多段停靠点，边缘从"清晰"到"透明"是一条曲线，才是自然的柔化手感。
+  mlFeather(bg,feather);   // v4.7.5：四边等宽的 smoothstep 羽化，见 routes/prefs.py FEATHER_SNIP
 }
 // ===== 纯色背景：调色盘 + 可保存色卡 + 质感叠加（给不想放背景图的同学准备的） =====
 function getBgMode(){return localStorage.getItem('home_bg_mode')||'';}
@@ -590,8 +591,7 @@ function applySlotAdjust(slot){
     img.style.transform=(z!==1||a.rot)?`scale(${z}) rotate(${a.rot}deg)`:'';
     img.style.filter=slotFilterStr(a);
     img.style.opacity=(a.op==null?100:a.op)/100;
-    if(a.feather>0){const m=`radial-gradient(ellipse 115% 115% at 50% 50%, #000 ${Math.max(0,100-a.feather)}%, transparent 100%)`;img.style.webkitMaskImage=m;img.style.maskImage=m;}
-    else{img.style.webkitMaskImage='';img.style.maskImage='';}
+    mlFeather(img,a.feather);
     return;
   }
   if(slot==='corner'||slot==='side_r'){
@@ -602,10 +602,8 @@ function applySlotAdjust(slot){
     el.style.transform=(z!==1||a.rot||mir)?`${mir}scale(${z}) rotate(${a.rot}deg)`:'';
     el.style.filter=slotFilterStr(a);
     el.style.opacity=(a.op==null?95:a.op)/100;
-    const stop=Math.max(10,80-(a.feather||0));
-    const dir=(slot==='corner')?'to right':'to left';
-    el.style.webkitMaskImage=`linear-gradient(${dir},#000 ${stop}%,transparent)`;
-    el.style.maskImage=el.style.webkitMaskImage;
+    // 边栏插画只向正文那一侧淡出；羽化 0 时也保留默认的一段淡出（原来 80% 起淡）
+    mlFeather(el,20+(a.feather||0),{side:slot==='corner'?'right':'left'});
     return;
   }
   if(slot==='journey_bg'){
@@ -615,8 +613,7 @@ function applySlotAdjust(slot){
     el.style.transformOrigin='50% 50%';
     el.style.transform=(z!==1||a.rot)?`scale(${z}) rotate(${a.rot}deg)`:'';
     el.style.filter=slotFilterStr(a);
-    if(a.feather>0){const m=`radial-gradient(ellipse 118% 118% at 50% 50%, #000 ${Math.max(0,100-a.feather)}%, transparent 100%)`;el.style.webkitMaskImage=m;el.style.maskImage=m;}
-    else{el.style.webkitMaskImage='';el.style.maskImage='';}
+    mlFeather(el,a.feather);
     return;
   }
   if(slot==='journey_banner'){
@@ -625,8 +622,7 @@ function applySlotAdjust(slot){
     const z=Math.max(0.5,a.zoom/100);
     el.style.transform=(z!==1||a.rot)?`scale(${z}) rotate(${a.rot}deg)`:'';
     el.style.filter=slotFilterStr(a);
-    if(a.feather>0){const m=`radial-gradient(ellipse 115% 130% at 50% 40%, #000 ${Math.max(0,100-a.feather)}%, transparent 100%)`;el.style.webkitMaskImage=m;el.style.maskImage=m;}
-    else{el.style.webkitMaskImage='';el.style.maskImage='';}
+    mlFeather(el,a.feather);
     return;
   }
   // desk_left / desk_right 阅读页读取；settings_bg 设置页读取
@@ -745,7 +741,6 @@ function seRenderPanel(){
     h+=_prow('色温（左冷右暖）','se-t-tp',-40,60,isBg?getBgTemp():(a.temp||0),isBg?'setBgTemp(this.value)':`setSlotAdj('${slot}',{temp:parseInt(this.value)})`);
     h+=_prow('褪色','se-t-fd',0,100,isBg?getBgFade():(a.fade||0),isBg?'setBgFade(this.value)':`setSlotAdj('${slot}',{fade:parseInt(this.value)})`);
     h+=_prow('模糊','se-t-blur',0,isBg?24:10,isBg?getBgBlur():a.blur,isBg?'setBgBlur(this.value)':`setSlotAdj('${slot}',{blur:parseInt(this.value)})`);
-    h+=_prow('边缘羽化','se-t-fe',0,isBg?60:70,isBg?getBgFeather():(a.feather||0),isBg?'setBgFeather(this.value)':`setSlotAdj('${slot}',{feather:parseInt(this.value)})`);
     h+=_prow('旋转','se-t-rot',-180,180,isBg?getBgRot():a.rot,isBg?'setBgRot(this.value)':`setSlotAdj('${slot}',{rot:parseInt(this.value)})`,'°');
     if(isBg)h+=_prow('晕影','se-t-vg',0,80,getBgVign(),'setBgVign(this.value)');
     else h+=_prow('不透明度','se-t-op',20,100,(a.op==null?100:a.op),`setSlotAdj('${slot}',{op:parseInt(this.value)})`,'%');
@@ -793,7 +788,7 @@ let _selT=null;
 function bgAssign(c){
   if(_selT&&_selT.t==='g'){const st=getGStops();if(st[_selT.i]){st[_selT.i].c=c;setGStops(st);seRenderPanel();return;}}
   if(_spotSel>=0){const a=getBgSpots();if(a[_spotSel]){a[_spotSel].c=c;setBgSpots(a);seRenderPanel();return;}}
-  toast('先点一个渐变色块或晕染点');
+  toast('未选择色块');
 }
 function selG(i){_selT={t:'g',i};_spotSel=-1;seRenderPanel();}
 function selSpot(i){_spotSel=i;_selT={t:'spot',i};seRenderPanel();seUpdatePreview();}
@@ -906,7 +901,6 @@ function openEditor(kind,key){
       <span class="ge-lbl" style="margin-left:auto">底色</span><input type="color" id="ge-color" value="${st.color||'#dfe8d8'}" oninput="geSet({color:this.value})">
     </div>`;
     h+=_seRow('模糊',_seRange('ge-blur',0,12,st.blur||0,"geSet({blur:parseInt(this.value)})"));
-    h+=_seRow('边缘羽化',_seRange('ge-feather',0,70,st.feather||0,"geSet({feather:parseInt(this.value)})"));
     h+=`<div class="ge-row"><span class="ge-lbl">纹理</span><div class="cb-texes" id="ge-texes">`+
        ['none:无','paper:宣纸','linen:亚麻','twill:斜纹','grain:颗粒','canvas:帆布','dots:细点'].map(x=>{const p2=x.split(':');return `<button class="cb-tex ${(st.tex||'none')===p2[0]?'on':''}" data-tex="${p2[0]}" onclick="geTex('${p2[0]}')">${p2[1]}</button>`;}).join('')+`</div></div>`;
     h+=_seRow('纹理强度',_seRange('ge-texint',0,100,(st.texInt==null?35:st.texInt),"geSet({texInt:parseInt(this.value)})"));
@@ -920,7 +914,7 @@ function openEditor(kind,key){
         <select id="ge-species" style="font-family:var(--sans);font-size:12px;padding:4px 6px;border:1px solid var(--line-solid);border-radius:7px;background:var(--paper);color:var(--ink)">${GE_SPECIES.map(x=>`<option value="${x[0]}">${x[1]}</option>`).join('')}</select>
         <input type="color" id="ge-treecolor" value="#5c8a63" style="width:38px;height:28px;border:1px solid var(--line-solid);border-radius:7px;background:none;padding:2px;cursor:pointer">
         <button class="cb-btn" onclick="geDyeTrees()">同色染整块</button></div>`;
-      h+=`<div class="ge-row ge-foot"><span class="ge-tip">‹ › 翻块 · 拖图到草地＝换底图 · 点色块选色→点小树单棵上色 · 重读判定：读完的书再次打开＝旧轮存成\"往期树\"，新一轮重新长</span><button class="cb-btn" onclick="geReset()">恢复默认</button></div>`;
+      h+=`<div class="ge-row ge-foot"><span class="ge-tip"></span><button class="cb-btn" onclick="geReset()">恢复默认</button></div>`;
     }else{
       h+=`<div class="ge-row ge-foot"><span class="ge-tip">所有没单独装扮过的草地都用这套</span><button class="cb-btn" onclick="geReset()">恢复默认</button></div>`;
     }
@@ -942,7 +936,7 @@ function openEditor(kind,key){
   document.getElementById('se-title').textContent='编辑 · '+(SLOT_NAMES[slot]||slot);
   h+='<div class="se-wrap"><div class="se-left">'+seToolbarHTML(slot);
   h+=`<div class="ge-preview sm" id="se-preview" ondragover="event.preventDefault();this.classList.add('drag-over')" ondragleave="this.classList.remove('drag-over')" ondrop="seDropImg(event)"></div>`;
-  h+='<div class="ge-tip" style="margin-top:6px">滚轮＝缩放 · 按住图拖＝挪位置 · 「变换」拖框选范围/转角旋转</div></div>';
+  h+='<div class="ge-tip" style="margin-top:6px"></div></div>';
   h+=`<div class="se-right"><div class="se-gtabs" id="se-gtabs"><button class="se-gtab on" data-g="adj" onclick="sePickGroup('adj')">效果</button><button class="se-gtab" data-g="bgx" onclick="sePickGroup('bgx')">质感</button></div><div id="se-panel"></div></div></div>`;
   body.innerHTML=h;
   _seGroup='adj';
@@ -953,13 +947,7 @@ function openEditor(kind,key){
   seBindPreviewDrag();
   m.classList.add('show');
 }
-async function seDropImg(e){
-  e.preventDefault();e.currentTarget.classList.remove('drag-over');
-  const f=e.dataTransfer&&e.dataTransfer.files&&e.dataTransfer.files[0];
-  if(f&&window._seSlot)await uploadThemeFile(window._seSlot,f);
-}
-// 编辑卡顶部的实时预览：当前这个位置的图（或纯色）+ 你调的效果；按住拖＝挪位置
-// ===== 定框编辑器:裁剪框(=槽位真实比例)常驻不动,图片在框下拖动/滚轮缩放/拖顶点旋转 =====
+// 拖图上传的实现见下方 seDropImg（这里原来有一份内容完全相同的重复定义，删掉，避免误以为两处要分别维护）
 const _imgDim={};
 function _slotRatio(slot){
   if(slot==='strip'||slot==='strip_bottom'||slot==='journey_banner')return Math.max(1,innerWidth)/120;
@@ -1028,11 +1016,8 @@ function seUpdatePreview(){
   imEl.style.transform=rot?`rotate(${rot}deg)`:'';
   imEl.style.filter=fstr||'';
   imEl.style.opacity=(!isBg&&a&&a.op!=null)?(a.op/100):'';
-  if(feather>0){
-    const r1=Math.min(R.fw,R.fh)/2*(1.15-feather/120), r2=r1+Math.min(R.fw,R.fh)*0.55;
-    const mk=`radial-gradient(circle at ${ocx}px ${ocy}px, #000 ${Math.max(8,r1)}px, transparent ${r2}px)`;
-    imEl.style.webkitMaskImage=mk;imEl.style.maskImage=mk;
-  }else{imEl.style.webkitMaskImage='';imEl.style.maskImage='';}
+  // 预览和实际效果用同一个羽化函数，遮罩只覆盖取景框（原来预览是圆形渐变，和真实效果对不上）
+  mlFeather(imEl,feather,{size:R.fw+'px '+R.fh+'px',pos:(R.fx-left)+'px '+(R.fy-top)+'px'});
   // 图片上叠 点位/雾感/质感(和纯色同一张画布的逻辑)
   el.querySelectorAll('.se-ovl,.se-texpv').forEach(nv=>nv.remove());
   if(isBg){
@@ -1205,8 +1190,7 @@ function gpApplyDecor(gk){
   if(img){bg.style.backgroundImage=`url(${img}?v=${themeVer()})`;bg.style.backgroundColor='';}
   else{bg.style.backgroundImage='';bg.style.backgroundColor=st.color||'';}
   bg.style.filter=(st.blur>0)?`blur(${st.blur}px)`:'';
-  if(st.feather>0){const mk=`radial-gradient(ellipse 120% 120% at 50% 50%, #000 ${Math.max(0,100-st.feather)}%, transparent 100%)`;bg.style.webkitMaskImage=mk;bg.style.maskImage=mk;}
-  else{bg.style.webkitMaskImage='';bg.style.maskImage='';}
+  mlFeather(bg,st.feather);
   const t2=BG_TEXTURES[st.tex];
   if(tx){if(t2&&(st.texInt||0)>0){tx.style.backgroundImage=`url(${t2.url})`;tx.style.backgroundSize=t2.size;tx.style.opacity=Math.min(1,(st.texInt||0)/100);}else{tx.style.opacity=0;tx.style.backgroundImage='';}}
 }
@@ -1254,7 +1238,7 @@ async function geDyePalette(){
     }
     list.forEach(t2=>{const g=(_gTrees||[]).find(q=>q.id===t2.id);if(g)g.skin=t2.skin;});
     gpRender(gk);
-    toast('已按色卡随机上色 '+list.length+' 棵，不满意再点一次');
+    toast('已上色 '+list.length+' 棵');
     const jp=document.getElementById('journey-page');
     if(jp&&jp.style.display&&jp.style.display!=='none')loadJourney('overview');
   }catch(e){toast('没染上：'+(e&&e.message||e));}

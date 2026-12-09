@@ -1,0 +1,116 @@
+/* MyLibrary 全站公共样式（v4.8.0）——服务端注入到每个页面 <head> 最前面（frontend_loader.shared_head）。
+   三层：调色板（跟四时主题换）→ 语义 → 尺寸与动效。页面样式只用语义层和尺寸层，不写死色值和数值。
+   规范见 docs/界面规范.md；检查脚本 scripts/lint_ui.py。 */
+:root{
+  /* 调色板：莫兰迪四时。书房 / 管理页用 body[data-tt] 切换 */
+  --paper:#e8e3da;--paper-raised:#f0ece4;--ink:#4a4640;--ink-soft:#8c8579;--ink-faint:#aca596;
+  --line-solid:#d8d1c5;--accent:#9d8b7a;--accent-soft:#9d8b7a1e;--gold:#b3a072;--green:#8a9580;--red:#b0584a;
+  --wood:#c4a878;--wood-dark:#a8895f;--wood-shadow:#8a6f48;--wood-edge:#b89968;
+  --shadow-book:0 2px 10px rgba(74,70,64,.10);
+  --serif:'Noto Serif SC','Songti SC',serif;--sans:'Noto Sans SC','PingFang SC',-apple-system,sans-serif;
+}
+/* 语义层要在 body 上再声明一次：主题是用 body[data-tt] 换调色板的，var() 在声明它的那个元素上取值，
+   只写在 :root 上的话，换了主题语义色还是白天那套（v4.8.0 / 4.8.1 的夜间主题下新控件颜色不跟着变就是这个原因）。 */
+:root,body{
+  --c-bg:var(--paper);--c-surface:var(--paper-raised);--c-text:var(--ink);--c-text-2:var(--ink-soft);--c-text-3:var(--ink-faint);
+  --c-line:var(--line-solid);--c-accent:var(--accent);--c-accent-soft:var(--accent-soft);--c-on-accent:#fff;
+  --c-ok:var(--green);--c-warn:var(--gold);--c-danger:var(--red);
+  --c-glass:color-mix(in srgb,var(--paper-raised) 72%,transparent);
+  --c-inset:color-mix(in srgb,var(--paper-raised) 55%,transparent);
+  --c-hover:color-mix(in srgb,var(--ink) 7%,transparent);
+  --c-danger-soft:color-mix(in srgb,var(--red) 12%,transparent);
+  /* 间距 / 圆角 / 字号 / 层级 / 动效 */
+  --sp-xs:6px;--sp-sm:12px;--sp-md:18px;--sp-lg:24px;--sp-xl:36px;
+  --r-sm:6px;--r-md:9px;--r-lg:14px;--r-full:999px;
+  --fs-2xs:11px;--fs-xs:12px;--fs-sm:13px;--fs-base:15px;--fs-lg:18px;--fs-xl:22px;
+  --ctl-h:34px;
+  --z-content:10;--z-nav:50;--z-dropdown:100;--z-float:9000;--z-toast:9500;
+  --t-fast:.08s;--t-base:.14s;--t-slow:.22s;--ease:cubic-bezier(.3,.7,.3,1);
+  --shadow-float:0 8px 28px rgba(0,0,0,.14);
+}
+body[data-tt="dawn"]{--paper:#e4e3e0;--paper-raised:#eeedec;--ink:#474a52;--ink-soft:#878a92;--ink-faint:#aeb0b6;--line-solid:#d4d4d6;--accent:#8b8fa3;--accent-soft:#8b8fa31e;--gold:#a8a18a;--green:#8a96a0}
+body[data-tt="day"]{--paper:#e8e3da;--paper-raised:#f0ece4;--ink:#4a4640;--ink-soft:#8c8579;--ink-faint:#aca596;--line-solid:#d8d1c5;--accent:#9d8b7a;--accent-soft:#9d8b7a1e;--gold:#b3a072;--green:#8a9580}
+body[data-tt="dusk"]{--paper:#e9e0d9;--paper-raised:#f1e9e2;--ink:#544944;--ink-soft:#9a877f;--ink-faint:#b8a89f;--line-solid:#ddd0c8;--accent:#a98979;--accent-soft:#a989791e;--gold:#b89766;--green:#94897a}
+body[data-tt="night"]{--paper:#373d44;--paper-raised:#414750;--ink:#cdd1d6;--ink-soft:#969ba3;--ink-faint:#6f757d;--line-solid:#4b515a;--accent:#94a3b3;--accent-soft:#94a3b324;--gold:#b0a888;--green:#92a5a3;--red:#c98576;--shadow-book:0 2px 12px rgba(0,0,0,.28)}
+
+/* ── 按钮：全站三种。默认（淡底无框）/ 主（主题色）/ 危险（红字）。高度一律 --ctl-h ── */
+.ml-btn{height:var(--ctl-h);padding:0 var(--sp-sm);border:none;border-radius:var(--r-md);background:var(--c-hover);color:var(--c-text);
+  font:inherit;font-size:var(--fs-sm);display:inline-flex;align-items:center;gap:var(--sp-xs);cursor:pointer;white-space:nowrap;flex:0 0 auto;
+  transition:background var(--t-base),transform var(--t-fast),opacity var(--t-base)}
+.ml-btn:hover{background:color-mix(in srgb,var(--ink) 12%,transparent)}
+.ml-btn:active{transform:scale(.97)}
+.ml-btn:disabled{opacity:.45;cursor:default;transform:none}
+.ml-btn.primary{background:var(--c-accent);color:var(--c-on-accent)}
+.ml-btn.primary:hover{background:color-mix(in srgb,var(--accent) 88%,black)}
+.ml-btn.danger{color:var(--c-danger)}
+.ml-btn.danger.armed{background:var(--c-danger);color:var(--c-on-accent)}
+.ml-btn.icon{width:var(--ctl-h);padding:0;justify-content:center}
+.ml-btn svg{width:16px;height:16px;fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}
+/* 添加：全站一个 ＋ */
+.ml-plus{width:28px;height:28px;border:none;border-radius:50%;background:var(--c-glass);color:var(--c-accent);font-size:var(--fs-lg);line-height:1;
+  display:inline-flex;align-items:center;justify-content:center;cursor:pointer;flex:0 0 auto;transition:transform var(--t-base)}
+.ml-plus:hover{transform:scale(1.1)}
+/* 输入框 / 下拉 */
+.ml-in{height:var(--ctl-h);padding:0 var(--sp-sm);border:1px solid transparent;border-radius:var(--r-md);background:var(--c-inset);color:var(--c-text);
+  font:inherit;font-size:var(--fs-sm);outline:none;min-width:0;transition:border-color var(--t-base)}
+.ml-in:focus{border-color:var(--c-accent)}
+.ml-in::placeholder{color:var(--c-text-3)}
+/* 小胶囊：状态 / 计数 */
+.ml-pill{font-size:var(--fs-2xs);padding:1px 8px;border-radius:var(--r-full);background:var(--c-hover);color:var(--c-text-2);white-space:nowrap}
+.ml-pill.on{color:var(--c-ok);background:color-mix(in srgb,var(--green) 16%,transparent)}
+.ml-pill.warn{color:var(--c-warn);background:color-mix(in srgb,var(--gold) 16%,transparent)}
+.ml-pill.ai{color:var(--c-accent);background:var(--c-accent-soft)}
+/* 进度条 */
+.ml-bar{height:5px;border-radius:var(--r-full);background:var(--c-hover);overflow:hidden}
+.ml-bar>i{display:block;height:100%;width:0;background:var(--c-accent);border-radius:inherit;transition:width .4s}
+
+/* ── 同级选项条：一行，横向滚动，两端渐隐（mlHScroll 配套）── */
+.ml-hscroll{display:flex;flex-wrap:nowrap;overflow-x:auto;overflow-y:hidden;scrollbar-width:none;-webkit-overflow-scrolling:touch;
+  --fl:0px;--fr:0px;-webkit-mask-image:linear-gradient(to right,transparent,black var(--fl),black calc(100% - var(--fr)),transparent);
+  mask-image:linear-gradient(to right,transparent,black var(--fl),black calc(100% - var(--fr)),transparent)}
+.ml-hscroll::-webkit-scrollbar{display:none}
+.ml-hscroll>*{flex:0 0 auto;white-space:nowrap}
+.ml-hscroll.fade-l{--fl:28px}.ml-hscroll.fade-r{--fr:28px}
+.ml-hscroll.dragging{cursor:grabbing;user-select:none}
+
+/* ── 下拉选择（mlCombo）：替掉浏览器原生 datalist ── */
+.ml-combo{position:relative;flex:1;min-width:0;display:flex}
+.ml-combo>input{flex:1;padding-right:30px}
+.ml-combo-tg{position:absolute;right:2px;top:2px;bottom:2px;width:28px;border:none;background:none;color:var(--c-text-3);cursor:pointer;display:flex;align-items:center;justify-content:center}
+.ml-combo-tg::before{content:'';width:7px;height:7px;border-right:1.6px solid currentColor;border-bottom:1.6px solid currentColor;transform:translateY(-2px) rotate(45deg);transition:transform var(--t-base)}
+.ml-combo.open .ml-combo-tg::before{transform:translateY(2px) rotate(225deg)}
+.ml-combo-list{position:absolute;left:0;right:0;top:calc(100% + 4px);z-index:var(--z-dropdown);max-height:196px;overflow-y:auto;padding:4px;
+  border-radius:var(--r-md);background:var(--c-surface);box-shadow:var(--shadow-float);display:none}
+.ml-combo.open .ml-combo-list{display:block;animation:ml-pop var(--t-slow) var(--ease)}
+.ml-combo-list>div{padding:7px 10px;border-radius:var(--r-sm);font-size:var(--fs-sm);color:var(--c-text);cursor:pointer;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.ml-combo-list>div:hover,.ml-combo-list>div.hi{background:var(--c-hover)}
+.ml-combo-list>div.cur{color:var(--c-accent);font-weight:600}
+.ml-combo-list:empty::after{content:'暂无';display:block;padding:7px 10px;font-size:var(--fs-sm);color:var(--c-text-3)}
+@keyframes ml-pop{from{opacity:0;transform:translateY(-4px)}}
+
+/* ── 后台任务条（mlDock）：贴在左右边，平时藏进边里只露图标，移上去滑出来 ── */
+.ml-task{position:fixed;z-index:var(--z-float);width:236px;display:flex;align-items:stretch;border-radius:var(--r-lg);
+  background:var(--c-glass);backdrop-filter:blur(14px);-webkit-backdrop-filter:blur(14px);box-shadow:var(--shadow-float);color:var(--c-text);
+  font-family:var(--sans);cursor:pointer;touch-action:none;user-select:none;transition:transform var(--t-slow) var(--ease),top var(--t-slow) var(--ease)}
+.ml-task[hidden]{display:none}
+.ml-task[data-side="right"]{right:0;border-top-right-radius:0;border-bottom-right-radius:0}
+.ml-task[data-side="left"]{left:0;flex-direction:row-reverse;border-top-left-radius:0;border-bottom-left-radius:0}
+.ml-task[data-side="none"]{cursor:grab}
+.ml-task[data-side="right"].tucked{transform:translateX(calc(100% - 34px))}
+.ml-task[data-side="left"].tucked{transform:translateX(calc(-100% + 34px))}
+.ml-task.moving{transition:none}
+.ml-task-tab{flex:0 0 34px;display:flex;align-items:center;justify-content:center;color:var(--c-accent)}
+.ml-task-tab svg{width:16px;height:16px;fill:none;stroke:currentColor;stroke-width:2;animation:ml-spin 1.4s linear infinite}
+.ml-task-body{flex:1;min-width:0;padding:10px 12px 10px 0}
+.ml-task[data-side="left"] .ml-task-body{padding:10px 0 10px 12px}
+.ml-task-row{display:flex;align-items:baseline;gap:var(--sp-xs);margin-bottom:6px;font-size:var(--fs-sm)}
+.ml-task-row b{flex:1;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;font-weight:600}
+.ml-task-row span{flex:0 0 auto;font-size:var(--fs-xs);color:var(--c-text-2);font-variant-numeric:tabular-nums}
+.ml-task-msg{margin-top:5px;font-size:var(--fs-2xs);color:var(--c-text-2);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.ml-task-msg:empty{display:none}
+@keyframes ml-spin{to{transform:rotate(360deg)}}
+
+/* ── 轻提示 ── */
+.ml-toast{position:fixed;left:50%;bottom:32px;transform:translateX(-50%);z-index:var(--z-toast);padding:8px 16px;border-radius:var(--r-full);
+  background:color-mix(in srgb,var(--ink) 88%,transparent);color:var(--paper);font-family:var(--sans);font-size:var(--fs-sm);pointer-events:none;animation:ml-pop var(--t-slow) var(--ease)}
+@media (prefers-reduced-motion:reduce){*{animation-duration:.01s!important;transition-duration:.01s!important}}

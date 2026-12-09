@@ -154,7 +154,7 @@ def main():
     print()
     print('  启动方式（任选其一）:')
     print('    · 双击桌面的 "MyLibrary 图书馆" 图标')
-    print('    · 双击 MyLibrary.bat')
+    print('    · 双击 启动.bat')
     print(f'    · 运行 python "{APP_DIR / "launcher.py"}"')
     print()
     print('  首次启动会让你选择图书馆目录（包含 library.db 的文件夹）')

@@ -223,14 +223,39 @@ function openQuill(){
   document.getElementById('quill-fab').style.display='none';
   document.getElementById('quill-panel').classList.add('show');
   loadQuillCfg();
-  fetch('/api/settings').then(r=>r.json()).then(j=>{window._quillCfgOk=!!(j&&j.ai&&j.ai.api_key);setQuillDot();}).catch(()=>{});
+  quillCheckConn();
   renderQuillAvatars();
-  if(!quillGreeted){
-    quillGreeted=true;
-    if(!document.getElementById('quill-msgs').children.length)
-      addQuillMsg('我是 Quill。想聊聊正在读的书，或者让我帮你找点什么、记点什么，都可以。','quill');
-  }
+  // v4.7：不再有固定开场白，Quill 等你先说话；今天有还没"掀开"看过的播报，直接铺一版报纸出来
+  const pendingSid=qNewsPendingSid();
+  if(pendingSid)qNewsRender(pendingSid);
   setTimeout(()=>document.getElementById('quill-text').focus(),100);
+}
+// v4.7：每日播报"报纸化"——今天推送成功过、但你还没点开 Quill 看过，就在打开面板时铺满整版
+function qNewsPendingSid(){
+  const today=qpToday();
+  if(localStorage.getItem('qpush_seen_'+today)==='1')return null;
+  return localStorage.getItem('qpush_sid_'+today)||null;
+}
+async function qNewsRender(sid){
+  const wrap=document.getElementById('quill-panel');if(!wrap)return;
+  const old=document.getElementById('qnews');if(old)old.remove();
+  const box=document.createElement('div');box.className='qnews';box.id='qnews';
+  const d=new Date();
+  const dLabel=d.getFullYear()+'年'+(d.getMonth()+1)+'月'+d.getDate()+'日 · '+['周日','周一','周二','周三','周四','周五','周六'][d.getDay()];
+  box.innerHTML='<div class="qnews-head"><div class="qnews-masthead">Quill 日报</div><div class="qnews-date">'+dLabel+'</div></div>'+
+    '<div class="qnews-body" id="qnews-body">翻页中…</div>'+
+    '<div class="qnews-foot"><span class="qnews-fold" onclick="qNewsDismiss()">收起 · 存入历史</span></div>';
+  wrap.appendChild(box);
+  try{
+    const r=await (await fetch('/api/quill/session/'+sid)).json();
+    const asst=(r.messages||[]).filter(m=>m.role==='assistant');
+    const last=asst[asst.length-1];
+    document.getElementById('qnews-body').innerHTML=last?_qRender(last.content):'<div style="text-align:center;color:var(--ink-faint);padding:30px 0">今天的播报还在路上……</div>';
+  }catch(e){document.getElementById('qnews-body').textContent='加载失败';}
+}
+function qNewsDismiss(){
+  localStorage.setItem('qpush_seen_'+qpToday(),'1');
+  const box=document.getElementById('qnews');if(box)box.remove();
 }
 function closeQuill(){
   document.getElementById('quill-panel').classList.remove('show');
@@ -276,7 +301,72 @@ async function delQuillSticker(n){
   await fetch('/api/quill/sticker/'+encodeURIComponent(n),{method:'DELETE'}).catch(()=>{});
   loadQuillStickers();
 }
-function toggleQuillSettings(){loadQuillStickers();qmemLoad();qpLoadUI();qtodoLoad();qhabitLoad();
+// ── Quill 设定里的接口配置（跟设置页用同一套接口：/api/settings、/api/settings/ai-profiles）──
+function _qe(s){const d=document.createElement('div');d.textContent=s||'';return d.innerHTML;}
+async function qapiLoad(){
+  try{const r=await(await fetch('/api/settings')).json();const a=r.ai||{};
+    document.getElementById('qapi-url').value=a.base_url||'';
+    document.getElementById('qapi-key').value=a.api_key||'';
+    document.getElementById('qapi-model').value=a.model||'';}catch(e){}
+  qapiPill();qapiProfiles();
+}
+function qapiPill(){const p=document.getElementById('qapi-pill');if(!p)return;const on=window._quillCfgOk===true;p.textContent=on?'已连接':'未连接';p.classList.toggle('on',on);}
+async function qapiProfiles(){
+  const bar=document.getElementById('qapi-profs');if(!bar)return;
+  let list=[];try{list=(await(await fetch('/api/settings/ai-profiles')).json()).profiles||[];}catch(e){}
+  bar.innerHTML=list.map((p,i)=>`<span class="qapi-chip ${p.active?'on':''}" data-i="${i}"><b>${_qe(p.name)}</b><i>${_qe(p.model||'')}</i><button class="x" data-del="${i}">×</button></span>`).join('');
+  bar.onclick=async e=>{
+    const del=e.target.closest('[data-del]'),chip=e.target.closest('.qapi-chip');if(!chip)return;
+    const p=list[+(del?del.dataset.del:chip.dataset.i)];
+    if(del){if(!confirm('删除配置档「'+p.name+'」？'))return;
+      await fetch('/api/settings/ai-profiles',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({profiles:list.filter(x=>x.name!==p.name)})});qapiProfiles();return;}
+    document.getElementById('qapi-st').textContent='切换中';
+    const r=await(await fetch('/api/settings/ai-profiles/activate',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({name:p.name})})).json();
+    document.getElementById('qapi-st').textContent=r.ok?'已切换':(r.error||'切换失败');
+    await qapiLoad();quillCheckConn(true);
+  };
+}
+async function qapiSave(btn){
+  const url=document.getElementById('qapi-url').value.trim(),key=document.getElementById('qapi-key').value.trim(),model=document.getElementById('qapi-model').value.trim();
+  const st=document.getElementById('qapi-st');btn.disabled=true;st.textContent='测试中';
+  try{
+    // 密钥框里是 ***（已保存的密钥被遮住）时不回传，后端保留原密钥
+    await fetch('/api/settings',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({ai:{base_url:url,api_key:key,model}})});
+    const t=await(await fetch('/api/settings/test-ai',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({base_url:url,api_key:key,model})})).json();
+    window._quillCfgOk=!!t.ok;try{sessionStorage.setItem('quill_conn',JSON.stringify({ok:!!t.ok,t:Date.now()}));}catch(e){}
+    st.textContent=t.ok?'已连接':(t.error||'连接失败');setQuillDot();
+  }catch(e){st.textContent='本地服务未响应';}
+  finally{btn.disabled=false;}
+}
+async function qapiSaveProfile(){
+  const base=document.getElementById('qapi-url').value.trim();if(!base){document.getElementById('qapi-st').textContent='Base URL 为空';return;}
+  let def='';try{def=new URL(base).hostname;}catch(e){def='接口';}
+  const name=(prompt('配置档名称',def)||'').trim();if(!name)return;
+  let cur=[];try{cur=(await(await fetch('/api/settings/ai-profiles')).json()).profiles||[];}catch(e){}
+  const item={name,base_url:base,api_key:document.getElementById('qapi-key').value.trim(),model:document.getElementById('qapi-model').value.trim()};
+  await fetch('/api/settings/ai-profiles',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({profiles:cur.filter(x=>x.name!==name).concat([item])})});
+  qapiProfiles();
+}
+function toggleQuillApi(){
+  const v=document.getElementById('quill-api'),pn=document.getElementById('quill-panel');
+  const on=!v.classList.contains('show');
+  v.classList.toggle('show',on);pn.classList.toggle('api-open',on);
+  document.getElementById('qapi-btn').classList.toggle('on',on);
+  if(on){document.getElementById('quill-settings').classList.remove('show');pn.classList.remove('settings-open');document.getElementById('quill-sessions').classList.remove('show');qapiLoad();
+    mlCombo(document.getElementById('qapi-model'));mlHScroll(document.getElementById('qapi-profs'));}
+}
+async function qapiModels(btn){
+  const st=document.getElementById('qapi-st');btn.disabled=true;st.textContent='获取中';
+  try{const r=await(await fetch('/api/settings/models',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({base_url:document.getElementById('qapi-url').value.trim(),api_key:document.getElementById('qapi-key').value.trim()})})).json();
+    const list=(r.models||[]).map(m=>m.id||m);
+    st.textContent=list.length?('共 '+list.length+' 个'):(r.error||'无模型');
+    // 自己画的下拉（shared/ui.js 的 mlCombo）：列出全部，不按框里已有的字过滤
+    const cb=mlCombo(document.getElementById('qapi-model'));cb.set(list);
+    if(list.length){document.getElementById('qapi-model').focus();cb.open();}
+  }catch(e){st.textContent='获取失败';}
+  finally{btn.disabled=false;}
+}
+function toggleQuillSettings(){const _a=document.getElementById('quill-api');if(_a&&_a.classList.contains('show'))toggleQuillApi();loadQuillStickers();qmemLoad();qpLoadUI();qtodoLoad();qhabitLoad();
   setTimeout(()=>{const b=document.querySelector('#quill-panel .quill-body');if(b)b.scrollTop=0;const c=document.getElementById('quill-settings');if(c)c.scrollTop=0;const pn=document.getElementById('quill-panel');if(pn)pn.scrollTop=0;},0);const _s=document.getElementById('quill-settings');_s.classList.toggle('show');document.getElementById('quill-panel').classList.toggle('settings-open',_s.classList.contains('show'));document.getElementById('quill-sessions').classList.remove('show');}
 // 会话记录
 async function toggleQuillSessions(){
@@ -313,7 +403,6 @@ async function loadQuillSession(sid){
 async function newQuillSession(){
   quillSessionId=null;
   document.getElementById('quill-msgs').innerHTML='';
-  addQuillMsg('新的一页～想聊点什么？','quill');
   document.getElementById('quill-sessions').classList.remove('show');
   document.getElementById('quill-text').focus();
 }
@@ -323,10 +412,23 @@ async function delQuillSession(sid){
     loadQuillSessions();
   }catch(e){}
 }
+// 连接状态：真的连通才是绿色，否则枯黄。原来只看「填没填 key」，key 填错、接口挂了也亮绿灯。
+// 测一次 max_tokens=1 的请求，结果缓存 10 分钟（sessionStorage），不会每次打开面板都花钱。
+function quillCheckConn(force){
+  try{const c=JSON.parse(sessionStorage.getItem('quill_conn')||'null');
+    if(!force&&c&&Date.now()-c.t<600000){window._quillCfgOk=c.ok;setQuillDot();return;}}catch(e){}
+  window._quillCfgOk=false;setQuillDot();
+  fetch('/api/settings/test-ai',{method:'POST',headers:{'Content-Type':'application/json'},body:'{}'})
+    .then(r=>r.json()).then(j=>{window._quillCfgOk=!!(j&&j.ok);})
+    .catch(()=>{window._quillCfgOk=false;})
+    .finally(()=>{try{sessionStorage.setItem('quill_conn',JSON.stringify({ok:window._quillCfgOk,t:Date.now()}));}catch(e){}setQuillDot();});
+}
 function setQuillDot(){
   const d=document.querySelector('.quill-dot');if(!d)return;
-  d.classList.remove('standby');
-  if(window._quillCfgOk===false)d.classList.add('standby');
+  const ok=window._quillCfgOk===true;
+  d.classList.toggle('standby',!ok);
+  const fab=document.getElementById('quill-fab');if(fab)fab.classList.toggle('q-off',!ok);
+  qapiPill();
 }
 function loadQuillCfg(){
   try{
@@ -357,11 +459,45 @@ function qPickImg(input){
   rd.onload=()=>{window._qImg=rd.result;qImgChip();};
   rd.readAsDataURL(f);
 }
+// 剪贴板里直接粘贴一张图（截图工具截完直接 Ctrl+V 这种）——跟点相册按钮选图走的是同一条读取路径
+function qPasteImg(e){
+  const items=e.clipboardData&&e.clipboardData.items;if(!items)return;
+  for(const it of items){
+    if(it.type&&it.type.indexOf('image')===0){
+      const f=it.getAsFile();if(!f)continue;
+      const rd=new FileReader();
+      rd.onload=()=>{window._qImg=rd.result;qImgChip();};
+      rd.readAsDataURL(f);
+      e.preventDefault();   // 别把图片当文本粘进输入框（那样会插进去一堆乱码/base64文本）
+      return;
+    }
+  }
+}
 function qImgChip(){
   const box=document.getElementById('q-img-chip');if(!box)return;
   box.innerHTML=window._qImg?`<img src="${window._qImg}"><span onclick="window._qImg='';qImgChip()">×</span>`:'';
 }
+// 播报卡片图标：跟全站一样用 Remix 风格填充图标（原来是 emoji，和整体美术风格不搭）
+const _QI={cloud:'<svg viewBox="0 0 24 24" class="q-ic"><path d="M17 21H7A6 6 0 0 1 5.8 9.12a7 7 0 0 1 13.4-1.9A5 5 0 0 1 17 21Z"/></svg>',magic:'<svg viewBox="0 0 24 24" class="q-ic"><path d="M15.2 2.5l1.4 3.1 3.4.4-2.5 2.3.7 3.3-3-1.7-3 1.7.7-3.3-2.5-2.3 3.4-.4ZM3 19.6 13.1 9.5l1.4 1.4L4.4 21Z"/></svg>',cards:'<svg viewBox="0 0 24 24" class="q-ic"><path d="M7 3h10a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2Zm5 5-2.5 4 2.5 4 2.5-4Z"/></svg>',book:'<svg viewBox="0 0 24 24" class="q-ic"><path d="M21 18H6a1 1 0 1 0 0 2h15v2H6a3 3 0 0 1-3-3V4a2 2 0 0 1 2-2h16Z"/></svg>',scroll:'<svg viewBox="0 0 24 24" class="q-ic"><path d="M17 2a3 3 0 0 1 3 3v2h-3v12a3 3 0 0 1-3 3H5a3 3 0 0 1-3-3v-2h13v2a1 1 0 0 0 2 0V5a1 1 0 0 0-1-1H7a1 1 0 0 0-1 1v10H4V5a3 3 0 0 1 3-3Z"/></svg>',time:'<svg viewBox="0 0 24 24" class="q-ic"><path d="M12 22a10 10 0 1 1 0-20 10 10 0 0 1 0 20Zm1-10V7h-2v7h6v-2Z"/></svg>',news:'<svg viewBox="0 0 24 24" class="q-ic"><path d="M16 20V4H4v15a1 1 0 0 0 1 1ZM19 22H5a3 3 0 0 1-3-3V3a1 1 0 0 1 1-1h14a1 1 0 0 1 1 1v7h4v9a3 3 0 0 1-3 3Zm-1-10v7a1 1 0 0 0 2 0v-7ZM6 6h6v6H6Zm0 7h8v2H6Zm0 3h8v2H6Z"/></svg>',search:'<svg viewBox="0 0 24 24" class="q-ic"><path d="M18.03 16.62 22.3 20.9l-1.41 1.41-4.28-4.28A9 9 0 1 1 18.03 16.62Z"/></svg>',pin:'<svg viewBox="0 0 24 24" class="q-ic"><path d="M18 3v2h-1v6l2 3v2h-6v7h-2v-7H5v-2l2-3V5H6V3Z"/></svg>'};
+const _Q_CARD_ICON=[
+  [/^天气/,'cloud'],[/^运势|宜忌/,'magic'],[/^每日一签|^今日一签/,'cards'],[/^.*塔罗/,'cards'],
+  [/^英文/,'book'],[/^古诗|诗词/,'scroll'],[/^历史/,'time'],[/^新闻/,'news'],[/^自定义/,'search']
+];
+function _qCardIcon(title){for(const [re,ic] of _Q_CARD_ICON)if(re.test(title))return _QI[ic];return _QI.pin;}
 function _qRender(text){
+  // v4.7：每日播报用 "## 板块名" 分节，这里拆成卡片；普通聊天没有这个格式，照旧整段渲染
+  if(/^##\s+/m.test(text)){
+    const blocks=text.split(/\n(?=##\s+)/).filter(x=>x.trim());
+    return blocks.map(b=>{
+      const m=b.match(/^##\s+([^\n]+)\n?([\s\S]*)$/);
+      if(!m)return _qRenderInline(b);
+      const title=m[1].trim();
+      return '<div class="q-card"><div class="q-card-h"><span class="q-card-ic">'+_qCardIcon(title)+'</span>'+esc(title)+'</div>'+_qRenderInline(m[2]||'')+'</div>';
+    }).join('');
+  }
+  return _qRenderInline(text);
+}
+function _qRenderInline(text){
   let html=esc(text);
   html=html.replace(/\[贴图[:：]([^\]\s]{1,24})\]/g,(m,n)=>`<img class="q-stk" src="/api/quill/sticker/${encodeURIComponent(n)}" alt="${n}">`);
   html=html.replace(/\[图片[:：](https?:[^\]\s]+)\]/g,(m,u)=>`<img class="q-img" src="${u}">`);
@@ -385,15 +521,22 @@ function _qLinkify(html){
   html=html.replace(/（作者[:：]\s*([^）<]{1,20})）/g,(m,a)=>`（作者：<span class="q-lk" data-q="${a.trim().replace(/"/g,'&quot;')}">${a.trim()}</span>）`);
   return html;
 }
-function addQuillMsg(text,who,msgId,starred){
+function addQuillMsg(text,who,msgId,starred,img){
   const box=document.getElementById('quill-msgs');
   const d=document.createElement('div');d.className='qm '+who;
   if(who==='quill')d.innerHTML=_qRender(text);else d.textContent=text;
   d.dataset.raw=text;
   if(msgId)d.dataset.msgId=msgId;
+  if(img){
+    const im=document.createElement('img');im.src=img;im.className='qm-img';
+    im.alt='';im.onclick=(e)=>{e.stopPropagation();qImgLightbox(img);};
+    d.insertBefore(im,d.firstChild);
+  }
   // "翻书中…"这条占位气泡马上会被替换掉，不挂操作图标
   if(!/thinking/.test(who)){
     const act=document.createElement('span');act.className='qm-act';
+    const copy=document.createElement('span');copy.className='qm-copy';copy.textContent='⧉';copy.title='复制';
+    copy.onclick=()=>{qmCopy(d);};
     if(who==='quill'){
       if(msgId){
         const star=document.createElement('span');star.className='qm-star'+(starred?' on':'');star.textContent='★';
@@ -404,19 +547,72 @@ function addQuillMsg(text,who,msgId,starred){
       const redo=document.createElement('span');redo.className='qm-redo';redo.textContent='↻';redo.title='不满意？重新生成';
       redo.onclick=()=>{quillRegenerate(d);};
       act.appendChild(redo);
+      act.appendChild(copy);
     }else if(who==='user'){
-      const recall=document.createElement('span');recall.className='qm-recall';recall.textContent='↺';recall.title='撤回到输入框重新编辑';
-      recall.onclick=()=>{quillRecall(d);};
-      act.appendChild(recall);
+      const edit=document.createElement('span');edit.className='qm-recall';edit.textContent='✎';edit.title='编辑这条消息';
+      edit.onclick=()=>{qmEdit(d);};
+      act.appendChild(edit);
+      act.appendChild(copy);
     }
     if(act.children.length)d.appendChild(act);
   }
   box.appendChild(d);box.scrollTop=box.scrollHeight;
   return d;
 }
-// 撤回：把这条用户消息连同它引出的回复一起从服务端和界面上撤掉，原文退回输入框接着改
-async function quillRecall(el){
+// 图片点开大图看——跟微信一样，点一下铺满屏幕，再点一下关掉
+function qImgLightbox(src){
+  let box=document.getElementById('qimg-lightbox');
+  if(!box){
+    box=document.createElement('div');box.id='qimg-lightbox';
+    box.onclick=()=>{box.style.display='none';};
+    box.innerHTML='<img>';
+    document.body.appendChild(box);
+  }
+  box.querySelector('img').src=src;
+  box.style.display='flex';
+}
+// v4.7：复制——原生 Clipboard API，兜底一个隐藏 textarea 的 execCommand（部分嵌入式 webview 没有 clipboard 权限）
+async function qmCopy(el){
   const raw=el.dataset.raw||el.textContent;
+  try{
+    await navigator.clipboard.writeText(raw);
+  }catch(e){
+    const ta=document.createElement('textarea');ta.value=raw;ta.style.position='fixed';ta.style.opacity='0';
+    document.body.appendChild(ta);ta.select();
+    try{document.execCommand('copy');}catch(e2){}
+    ta.remove();
+  }
+  if(typeof toast==='function')toast('已复制');
+}
+// v4.7：原地编辑——不再退回输入框，气泡自己变成文本框改；确认后把这条和它引出的回复一起截掉，用新内容重发
+function qmEdit(el){
+  if(el.querySelector('textarea'))return;
+  const raw=el.dataset.raw||el.textContent;
+  const act=el.querySelector('.qm-act');
+  el.textContent='';
+  const ta=document.createElement('textarea');ta.className='qm-edit-ta';ta.value=raw;
+  const bar=document.createElement('div');bar.className='qm-edit-bar';
+  bar.innerHTML='<span onclick="qmEditCancel(this)">取消</span><span class="go" onclick="qmEditSave(this)">确认改好</span>';
+  el.appendChild(ta);el.appendChild(bar);
+  if(act)el.appendChild(act);
+  el.dataset.editingRaw=raw;
+  ta.focus();ta.setSelectionRange(ta.value.length,ta.value.length);
+  ta.onkeydown=(e)=>{
+    if(e.key==='Enter'&&!e.shiftKey){e.preventDefault();qmEditSave(bar.querySelector('.go'));}
+    else if(e.key==='Escape'){qmEditCancel(bar.querySelector('span'));}
+  };
+}
+function qmEditCancel(btn){
+  const el=btn.closest('.qm');
+  const raw=el.dataset.editingRaw||el.dataset.raw;
+  el.querySelector('.qm-edit-ta').remove();el.querySelector('.qm-edit-bar').remove();
+  el.insertBefore(document.createTextNode(raw),el.firstChild);
+}
+async function qmEditSave(btn){
+  const el=btn.closest('.qm');
+  const ta=el.querySelector('.qm-edit-ta');
+  const v=(ta.value||'').trim();
+  if(!v){qmEditCancel(btn);return;}
   const msgId=el.dataset.msgId;
   if(msgId&&quillSessionId){
     try{
@@ -424,9 +620,8 @@ async function quillRecall(el){
         body:JSON.stringify({session_id:quillSessionId,from_message_id:msgId})});
     }catch(e){}
   }
-  let node=el;
-  while(node){const next=node.nextElementSibling;node.remove();node=next;}   // 自己和之后的回复一并从界面撤掉
-  quillFill(raw);
+  let node=el;while(node){const next=node.nextElementSibling;node.remove();node=next;}
+  quillSend(v,{});
 }
 // 重新生成：清掉旧的一问一答，用同一句话再问一遍
 async function quillRegenerate(el){
@@ -492,22 +687,22 @@ async function qpFire(c){
   const parts=[];
   if(sub.draw){
     const val=await qdrawGetToday();
-    parts.push('每日一签：今天抽到「'+val+'」，给一句签语。');
+    parts.push('## 每日一签\n今天抽到「'+val+'」，给一句签语。');
   }
-  if(sub.weather)parts.push('天气：查'+(c.city||'我常在的城市')+'，给几点起降雨/降雪及概率、温度区间、风力。');
-  if(sub.fortune)parts.push('运势·宜忌：用今日黄历(paipan_today)结合我的八字流日(有生辰记忆则 paipan_yunshi)，给宜/忌各两条和一句提醒。');
-  if(sub.tarot)parts.push('每日塔罗：draw_tarot 抽一张并两句解读。');
-  if(sub.english)parts.push('英文美文：一段80词内英文短文+中文翻译。');
-  if(sub.poem)parts.push('每日古诗：一首短诗原文+一句白话点睛。');
-  if(sub.history)parts.push('历史上的今天：2-3条+各一句话。');
+  if(sub.weather)parts.push('## 天气\n查'+(c.city||'我常在的城市')+'，用 markdown 表格列出接下来几个时间点：表头「时间|天气|气温」，表格后一句话补充降雨/降雪概率和风力提醒。');
+  if(sub.fortune)parts.push('## 运势·宜忌\n用今日黄历(paipan_today)结合我的八字流日(有生辰记忆则 paipan_yunshi)，用 markdown 表格列「项目|内容」两行分别是「宜」「忌」(每行不超两条)，表格后一句提醒。');
+  if(sub.tarot)parts.push('## 每日塔罗\ndraw_tarot 抽一张并两句解读，正位/逆位按你平时的写法标出来。');
+  if(sub.english)parts.push('## 英文美文\n一段80词内英文短文+中文翻译，分两段。');
+  if(sub.poem)parts.push('## 每日古诗\n一首短诗原文+一句白话点睛。');
+  if(sub.history)parts.push('## 历史上的今天\n用 markdown 表格列「年份|事件」2-3条，表格后一句感想。');
   if(sub.news){
     const own=(c.rss||'').split('\n').map(x=>x.trim()).filter(Boolean);
     const urls=[...new Set([...(c.rssPre||[]),...own])].slice(0,6);
-    if(urls.length)parts.push('新闻订阅：对下列每个源用 fetch_rss 各取2-3条，每条配一句话；抓不到的源直接跳过，不必道歉：'+urls.join(' ; '));
+    if(urls.length)parts.push('## 新闻订阅\n对下列每个源用 fetch_rss 各取2-3条，每条配一句话；抓不到的源直接跳过，不必道歉：'+urls.join(' ; '));
   }
-  if(c.note)parts.push('自定义抓取：'+c.note);
+  if(c.note)parts.push('## 自定义抓取\n'+c.note);
   if(!parts.length)return false;
-  const msg='推送任务·'+today+'：请分板块播报，句式每天要换。\n'+parts.map((x,i)=>(i+1)+'. '+x).join('\n');
+  const msg='推送任务·'+today+'：请严格按下面每个 "## 板块名" 分别输出内容，板块名照抄不要改写；能列成表格的都用 markdown 表格（"|列1|列2|" 这种格式），不要整段大白话堆在一起；每个板块开头不用再重复板块名，"##"那行已经是标题了。句式每天要换。\n'+parts.map((x,i)=>x).join('\n\n');
   try{
     const sidKey='qpush_sid_'+today;
     const body={message:msg,tone:localStorage.getItem('quill_tone')||'warm',book_title:'每日播报 '+today};
@@ -548,7 +743,7 @@ async function qtodoLoad(){
     const r=await (await fetch('/api/quill/todos')).json();
     const box=document.getElementById('qtodo-list');if(!box)return;
     const rows=(r.todos||[]);
-    box.innerHTML=rows.length?rows.map(t=>'<div style="display:flex;gap:8px;align-items:center;margin:3px 0;'+(t.done?'opacity:.45;text-decoration:line-through':'')+'"><span style="flex:1">'+esc(t.text)+(t.due?' <span style="color:var(--ink-faint)">'+esc(t.due)+'</span>':'')+'</span>'+(t.done?'':'<a style="color:var(--accent);cursor:pointer" onclick="qtodoDone('+t.id+')">✓</a>')+'<a style="color:#b3563f;cursor:pointer" onclick="qtodoDel('+t.id+')">×</a></div>').join(''):'<span style="color:var(--ink-faint)">还没有——对 Quill 说"提醒我周五交报告"试试</span>';
+    box.innerHTML=rows.length?rows.map(t=>'<div style="display:flex;gap:8px;align-items:center;margin:3px 0;'+(t.done?'opacity:.45;text-decoration:line-through':'')+'"><span style="flex:1">'+esc(t.text)+(t.due?' <span style="color:var(--ink-faint)">'+esc(t.due)+'</span>':'')+'</span>'+(t.done?'':'<a style="color:var(--accent);cursor:pointer" onclick="qtodoDone('+t.id+')"></a>')+'<a style="color:#b3563f;cursor:pointer" onclick="qtodoDel('+t.id+')">×</a></div>').join(''):'<span style="color:var(--ink-faint)">还没有——对 Quill 说"提醒我周五交报告"试试</span>';
   }catch(e){}
 }
 async function qtodoDone(id){await fetch('/api/quill/todos/'+id+'/done',{method:'POST'});qtodoLoad();}
@@ -736,14 +931,13 @@ async function quillSend(preset,opts){
   const fromPreset=(typeof preset==='string'&&preset.trim());
   const msg=fromPreset?preset.trim():inp.value.trim();if(!msg)return;
   if(!fromPreset)inp.value='';
-  const userEl=opts.userEl||addQuillMsg(msg,'user');   // 重新生成时复用已有气泡，不再多插一条
+  const userEl=opts.userEl||addQuillMsg(msg,'user',null,false,window._qImg||null);   // 重新生成时复用已有气泡，不再多插一条
   const thinking=addQuillMsg('Quill 正在翻书…','quill thinking');
   try{
     const tone=document.getElementById('quill-tone').value;
     const persona=document.getElementById('quill-persona').value;
     const _dot=document.querySelector('.quill-dot');
     if(_dot){const lm=(typeof qmLastMood==='function'&&qmLastMood())||'';_dot.classList.add('thinking');if(lm)_dot.classList.add('think-'+lm);}
-    // 同类静默 bug 一并治：原来先把 window._qImg 清空、随后 body 里又去读它——图片永远发不出去
     const _sentImg=window._qImg||'';window._qImg='';qImgChip&&qImgChip();
     const r=await (await fetch('/api/quill/chat',{method:'POST',headers:{'Content-Type':'application/json'},
       body:JSON.stringify({image:_sentImg,message:msg,tone,custom_persona:persona,session_id:quillSessionId,interaction_style:detectStyle(msg)})})).json();
@@ -801,3 +995,6 @@ function setQuillTimer(minutes,message){
   },minutes*60*1000);
 }
 
+
+// 页面打开就测一次连接（有 10 分钟缓存），右下角 Quill 按钮一开始就显示对的状态
+setTimeout(()=>{try{quillCheckConn();}catch(e){}},1500);

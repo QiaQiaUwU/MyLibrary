@@ -47,24 +47,48 @@ async def api_pick_set_status(request: Request):
 
 # ── 全文检索 ─────────────────────────────────────────────────────────────────
 
+def _fts_query(q: str) -> str:
+    """用户输入原样当 FTS 语法会出错（引号、括号、AND/OR）。按空格切开，每段当短语，全部都要出现"""
+    parts = [p for p in re.split(r'\s+', q.strip()) if p]
+    return ' '.join('"' + p.replace('"', '""') + '"' for p in parts) or '""'
+
+
+def _snippet(root, rel, q, width=40):
+    """在书的前 5 万字里找第一个关键词，截前后 width 个字，关键词加粗"""
+    import html
+    try:
+        from mylib_admin import read_book_text
+        text = read_book_text(Path(root) / rel, max_chars=50000)
+    except Exception:
+        return ''
+    key = next((p for p in re.split(r'\s+', q.strip()) if p), '')
+    i = text.find(key) if key else -1
+    if i < 0:
+        return ''
+    a, b = max(0, i - width), min(len(text), i + len(key) + width)
+    seg = html.escape(text[a:b].replace('\n', ' '))
+    return ('…' if a else '') + seg.replace(html.escape(key), '<b>' + html.escape(key) + '</b>', 1) + ('…' if b < len(text) else '')
+
+
 @app.get('/api/search')
 async def api_search(q: str = Query(...), mode: str = 'keyword', limit: int = 20):
     lib = get_lib()
     if mode == 'fts':
+        # v4.8.7：索引表是 contentless 的（不存正文，省空间），highlight() 在这种表上永远返回空，
+        # 所以原来全文检索的摘要一直是空的。改成命中后自己去文件里找这个词，截前后一段。
         try:
-            rows = lib.conn.execute(
-                'SELECT rowid, highlight(books_fts, 2, "<b>", "</b>") AS snippet FROM books_fts WHERE books_fts MATCH ? LIMIT ?',
-                (q, limit)).fetchall()
+            rows = lib.conn.execute('SELECT rowid FROM books_fts WHERE books_fts MATCH ? LIMIT ?',
+                                    (_fts_query(q), limit)).fetchall()
             results = []
             for r in rows:
-                book = lib.conn.execute('SELECT id, title, author FROM books WHERE id=?', (r['rowid'],)).fetchone()
+                book = lib.conn.execute('SELECT id, title, author, file_path FROM books WHERE id=?', (r['rowid'],)).fetchone()
                 if book:
                     results.append({'id': book['id'], 'title': book['title'],
-                                    'author': book['author'], 'snippet': r['snippet']})
+                                    'author': book['author'], 'snippet': _snippet(lib.root, book['file_path'], q)})
             return {'results': results, 'mode': 'fts', 'total': len(results)}
         except Exception as e:
             return {'results': [], 'mode': 'fts', 'error': str(e),
-                    'hint': 'FTS 索引可能未构建，请运行 migrate_db.py'}
+                    'hint': 'FTS 索引可能未构建，请运行 build_search_index.py --fts'}
     else:
         # 简单的 title/author LIKE 搜索
         q_like = f'%{q}%'

@@ -87,29 +87,21 @@ function dismissBootSplash(){
   setTimeout(()=>{sp.classList.add('gone');setTimeout(()=>sp.remove(),700);},900);
 }
 
-// ===== 后台任务指示条（管理任务运行时显示，可折叠到边上）=====
-function toggleBgTask(){
-  const bar=document.getElementById('bgtask-bar');if(!bar)return;
-  const mini=!bar.classList.contains('mini');
-  bar.classList.toggle('mini',mini);
-  try{localStorage.setItem('bgtask_mini',mini?'1':'0');}catch(e){}
-}
+// ===== 后台任务条（管理任务运行时出现；样式和拖动贴边见 shared/ui.css、ui.js）=====
+// v4.8.0：去掉「查看」「－」两个小按钮——整条点一下就是开管理；平时自己藏进边里，移上去才滑出来。
 function startBgTaskPoll(){
-  const bar=document.getElementById('bgtask-bar');
-  let collapsed=false; try{collapsed=localStorage.getItem('bgtask_mini')==='1';}catch(e){}
-  if(bar&&collapsed)bar.classList.add('mini');
-  // 折叠态下整条可点开
-  if(bar)bar.addEventListener('click',e=>{if(bar.classList.contains('mini')&&!e.target.closest('a,button')){toggleBgTask();}});
+  const bar=document.getElementById('bgtask-bar');if(!bar)return;
+  if(window.mlDock)mlDock(bar,'bgtask_dock',{onOpen:()=>popout('/admin','mylib_admin',1180,800)});
   async function poll(){
     try{
       const r=await(await fetch('/api/admin/active')).json();
-      if(!bar)return;
       if(r.active){
-        bar.style.display='block';
-        document.getElementById('bgtask-name').textContent=r.name+(bar.classList.contains('mini')?(' '+(r.progress||0)+'%'):'');
+        document.getElementById('bgtask-name').textContent=r.name;
+        document.getElementById('bgtask-pct').textContent=(r.progress||0)+'%';
         document.getElementById('bgtask-fill').style.width=(r.progress||0)+'%';
-        document.getElementById('bgtask-msg').textContent=r.message||'处理中…';
-      }else{bar.style.display='none';}
+        document.getElementById('bgtask-msg').textContent=r.message||'';
+      }
+      if(bar._dockShow)bar._dockShow(!!r.active);else bar.hidden=!r.active;
     }catch(e){}
   }
   setInterval(poll,2000);poll();
@@ -334,7 +326,7 @@ function skinTilesHTML(pickFn,cur){
 function openTreePicker(bid,cur){
   const html=`<div class="tp-mask" id="tp-mask" onclick="if(event.target===this)closeTreePicker()">
     <div class="tp-panel">
-      <div class="tp-head">给这本书选一种树<button onclick="closeTreePicker()">×</button></div>
+      <div class="tp-head">给这本书选一种树<button class="xbtn" onclick="closeTreePicker()">×</button></div>
       ${skinTilesHTML('pickTreeCur',cur)}
       <div style="padding:0 18px 6px"><div style="font-size:12px;color:var(--ink-soft);font-family:var(--sans);margin-bottom:6px">从书脊色卡取色（点一下＝这棵树用这个色，树种不变）</div>
       <div style="display:flex;gap:8px;flex-wrap:wrap">${resolvePalette(getCoverPalette()).map(c=>`<span class="cb-sw" style="background:${c};width:24px;height:24px" onclick="tpPalColor('${c}')"></span>`).join('')}</div></div>
@@ -536,7 +528,7 @@ function openBatchSkin(){
   if(!gardenSel.size)return;
   const html=`<div class="tp-mask" id="tp-mask" onclick="if(event.target===this)closeTreePicker()">
     <div class="tp-panel">
-      <div class="tp-head">把选中的 ${gardenSel.size} 棵换成<button onclick="closeTreePicker()">×</button></div>
+      <div class="tp-head">把选中的 ${gardenSel.size} 棵换成<button class="xbtn" onclick="closeTreePicker()">×</button></div>
       ${skinTilesHTML('applyBatchSkin','')}
     </div></div>`;
   document.body.insertAdjacentHTML('beforeend',html);

@@ -26,7 +26,47 @@ except ImportError:
 sys.path.insert(0, str(Path(__file__).parent))
 from mylib_core import Library
 
-APP_VERSION = '4.2.0'   # 版本号（设置页底部显示，/api/serverinfo 返回）
+APP_VERSION = '4.9.1'   # 版本号（设置页底部显示，/api/serverinfo 返回）
+
+def _code_stamp() -> str:
+    """服务端代码的指纹（mylib 下所有 .py 的路径 + 大小 + 修改时间）。
+    启动时拿它跟端口上正在跑的实例比：一样 → 直接复用、秒开窗口；不一样（你覆盖了新代码）→ 关旧起新。"""
+    import hashlib
+    h = hashlib.md5()
+    base = Path(__file__).resolve().parent.parent
+    for p in sorted(base.rglob('*.py')):
+        if '__pycache__' in p.parts:
+            continue
+        try:
+            st = p.stat()
+            h.update(f'{p.relative_to(base)}|{st.st_size}|{int(st.st_mtime)}'.encode('utf-8'))
+        except OSError:
+            pass
+    return h.hexdigest()[:12]
+
+CODE_STAMP = _code_stamp()
+# v4.7.1：
+#   1) mylib_server_v2.py _free_port() 杀端口前先认身份，不再误杀别的项目
+#   2) 新增 pinned_authors 持久层（数据库表），置顶收藏作者不再随端口/浏览器 origin 漂移丢失
+#   3) main.py 启动路径补上 migrate_db.migrate() 调用（以前只有打包 exe 路径会跑迁移）
+# v4.7.2：
+#   4) 每日播报订阅折叠分组改回默认收起（之前误写成默认展开）
+#   5) 戳 Quill 情绪光点恢复"前两下害羞（左右摇）、第三下起开心（转圈）"的升级手感，
+#      害羞摇摆动画本身也从"单次倾斜"改成真正来回摇几下
+#   6) 元作者识别：修了微博/lofter 标记正则的零宽分隔符 bug（会把"微博超话"这类无关提及
+#      误抓成作者名），并新增笔名/原作者/晋江/AO3/豆瓣/知乎/半次元几种同人圈常见标记——
+#      只影响预览阶段的建议，合并仍要走 admin 面板人工确认才会真的改库
+# v4.7.3：
+#   7) find_clusters 以前"同一标记下作者取值只有一种就整组跳过"，把"全部都还是佚名、
+#      只是彼此没被归一"的情况也一起跳过了——这类书是"元作者分不出"里能靠正文救回来的
+#      大头，现在拆开处理：全部都是佚名/空时继续走归一（用标记本身当建议作者名）
+# v4.7.4：
+#   8) 元作者污染防护：同一标记下关联的已有作者名超过 8 个就整组丢弃不建议合并——
+#      防的是盗版站广告/水印文字撞上提取正则、把几十个不相关作者的书糊成一个人这种事故
+#   9) 去重 _split_dups 以前要求候选版本"章节数也不能比保留版少"才会清理，但章节数是
+#      正文解析出来的派生指标、很容易因分章方式差异跟真实完整度对不上——这是"扫描出一堆
+#      书名相似组、但执行完之后书架几乎没变化"的主因，改成只看更稳的 大小+字数，章节数
+#      差距悬殊才拦下
 
 # ============================================================
 # 配置
@@ -77,7 +117,7 @@ def _auto_backup(lib):
         if not db.exists():
             return
         now = time.time()
-        existing = sorted(glob.glob(str(root / 'library.db.bak_auto_*')))
+        existing = sorted(f for f in glob.glob(str(root / 'library.db.bak_auto_*')) if not f.endswith('.part'))
         # 20 小时内已有自动备份就跳过，避免每次开都备份
         for f in existing:
             try:
@@ -86,14 +126,15 @@ def _auto_backup(lib):
             except Exception:
                 pass
         dest = str(db) + '.bak_auto_' + time.strftime('%Y%m%d_%H%M%S')
-        src = sqlite3.connect(str(db)); dst = sqlite3.connect(dest)
+        # v4.8.24 分段复制、段间歇一下：原来一步复制整个库（全文索引让它有几个 GB），每天第一次打开时磁盘被占满一阵
+        src = sqlite3.connect(str(db)); dst = sqlite3.connect(dest + '.part')
         try:
-            with dst:
-                src.backup(dst)
+            src.backup(dst, pages=2000, progress=lambda *a: time.sleep(0.05))
         finally:
             src.close(); dst.close()
+        os.replace(dest + '.part', dest)
         # 只留最近 5 份自动备份
-        for old in sorted(glob.glob(str(root / 'library.db.bak_auto_*')))[:-5]:
+        for old in sorted(f for f in glob.glob(str(root / 'library.db.bak_auto_*')) if not f.endswith('.part'))[:-5]:
             try:
                 os.remove(old)
             except Exception:
@@ -203,5 +244,53 @@ def read_txt_cached(path) -> str:
 # App
 # ============================================================
 app = FastAPI(title='MyLibrary', docs_url='/docs', redoc_url=None)
+
+
+# ── 卡住自查（v4.8.24）──────────────────────────────────────────────────────
+# 页面请求全在一个事件循环里处理：哪个请求卡住（等数据库锁、读大文件…），后面所有请求都跟着超时。
+# 心跳协程每秒记一次时间；看门狗线程发现心跳停了 10 秒，就把所有线程正卡在哪一行写进书库目录的 _hang_report.txt，
+# 一次卡顿只写一份。下次再「点什么都超时」，把这个文件发过来就能看到到底卡在哪。
+_BEAT = {'t': 0.0, 'dumped': False}
+
+
+async def _heartbeat():
+    import asyncio
+    import time as _t
+    while True:
+        _BEAT['t'] = _t.time()
+        _BEAT['dumped'] = False
+        await asyncio.sleep(1)
+
+
+def _watchdog():
+    import time as _t
+    import traceback
+    import threading as _th
+    while True:
+        _t.sleep(2)
+        lag = _t.time() - _BEAT['t'] if _BEAT['t'] else 0
+        if lag < 10 or _BEAT['dumped']:
+            continue
+        _BEAT['dumped'] = True
+        try:
+            names = {th.ident: th.name for th in _th.enumerate()}
+            lines = [f'{_t.strftime("%Y-%m-%d %H:%M:%S")} 页面请求已经 {lag:.0f} 秒没有响应，各线程卡在：', '']
+            for ident, frame in sys._current_frames().items():
+                lines.append(f'── 线程 {names.get(ident, ident)}')
+                lines.extend(x.rstrip() for x in traceback.format_stack(frame)[-12:])
+                lines.append('')
+            root = Path(LIB.root) if LIB else Path('.')
+            with open(root / '_hang_report.txt', 'a', encoding='utf-8') as f:
+                f.write('\n'.join(lines) + '\n\n')
+        except Exception:
+            pass
+
+
+@app.on_event('startup')
+async def _start_watchdog():
+    import asyncio
+    import threading as _th
+    asyncio.get_event_loop().create_task(_heartbeat())
+    _th.Thread(target=_watchdog, name='hang-watchdog', daemon=True).start()
 
 # ── 页面路由 ─────────────────────────────────────────────────────────────────

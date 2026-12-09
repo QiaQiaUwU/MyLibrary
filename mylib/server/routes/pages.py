@@ -10,9 +10,20 @@ from frontend_loader import (INJECT_SCRIPT, ADMIN_HTML, READER_JS, READER_HTML,
                              live_home_html, live_home_js, live_reader_html,
                              live_reader_js, live_admin_html, live_settings_html)
 
-# 心跳脚本：拼进每个页面，浏览器全关 90s 后服务端看门狗自动退出（见 settings.py）
-_HB_SNIP = """<script>(function(){try{var hb=function(){fetch('/api/heartbeat').catch(function(){});};hb();setInterval(hb,20000);document.addEventListener('visibilitychange',function(){if(!document.hidden)hb();});}catch(e){}})();</script>"""
+# 心跳脚本：拼进每个页面，浏览器全关后服务端看门狗自动退出（见 settings.py）。
+# v4.7：宽限期从 90s 拉长到 20 分钟（手机锁屏/后台节流不会再误杀进程），
+# 标签页真正关闭时用 sendBeacon 主动喊一声，那种情况仍然快速退出。
+_HB_SNIP = """<script>(function(){try{
+var hb=function(){fetch('/api/heartbeat').catch(function(){});};
+var bye=function(){try{navigator.sendBeacon&&navigator.sendBeacon('/api/heartbeat/bye');}catch(e){}};
+hb();setInterval(hb,20000);
+document.addEventListener('visibilitychange',function(){hb();});
+window.addEventListener('pagehide',function(e){if(!e.persisted)bye();});
+}catch(e){}})();</script>"""
 def _with_hb(html):
+    # 顺带在 <head> 最前面注入偏好同步脚本（跨设备同步主题/阅读设置，见 routes/prefs.py）
+    from routes.prefs import with_prefs
+    html = with_prefs(html)
     return html.replace('</body>', _HB_SNIP + '</body>') if '</body>' in html else (html + _HB_SNIP)
 
 from _state import _HTML_CACHE
@@ -20,21 +31,25 @@ import time as _time
 # 每次启动都不同的资源版本号，用于给 reader.js 等加 ?v=，强制客户端取最新（破缓存）
 ASSET_VER = str(int(_time.time()))
 
+def _cached(request, content, media_type):
+    # 按内容算 ETag：内容没变只回 304，改了代码刷新照样立刻生效（见 perf.py）
+    from perf import cached_text
+    return cached_text(request, content, media_type)
+
+def _js_ver(js: str) -> str:
+    import hashlib
+    return hashlib.md5(js.encode('utf-8')).hexdigest()[:10]
+
 @app.get('/', response_class=HTMLResponse)
-async def index():
+async def index(request: Request):
     # 新版书房主页（实时读盘，覆盖代码刷新即生效）
-    from fastapi.responses import HTMLResponse as _HTML
     html = _with_hb(live_home_html())
-    try:
-        html = html.replace('/static/home.js', '/static/home.js?v=' + ASSET_VER)
-    except Exception:
-        pass
-    return _HTML(content=html, headers={'Cache-Control': 'no-store, no-cache, must-revalidate'})
+    html = html.replace('/static/home.js', '/static/home.js?v=' + _js_ver(live_home_js()))
+    return _cached(request, html, 'text/html; charset=utf-8')
 
 @app.get('/static/home.js')
-async def home_js():
-    from fastapi.responses import Response
-    return Response(content=live_home_js(), media_type='application/javascript', headers={'Cache-Control':'no-store, no-cache, must-revalidate'})
+async def home_js(request: Request):
+    return _cached(request, live_home_js(), 'application/javascript; charset=utf-8')
 
 # ── PWA：让书房能"安装"到桌面/主屏，像独立 App（实为本地网页）──
 
@@ -162,22 +177,17 @@ async def index_classic():
     return _HTML_CACHE.replace('</body>', INJECT_SCRIPT + '</body>')
 
 @app.get('/reader', response_class=HTMLResponse)
-async def reader_page():
+async def reader_page(request: Request):
     """在线阅读器页面（实时读盘）。注入每次启动都变的版本号给 reader.js，并禁缓存——
     彻底解决"改了阅读器代码、但桌面端/Service Worker 还在用旧 reader.js"导致改了没效果的问题。"""
-    from fastapi.responses import HTMLResponse as _HTML
     html = _with_hb(live_reader_html())
-    try:
-        html = html.replace('/static/reader.js', '/static/reader.js?v=' + ASSET_VER)
-    except Exception:
-        pass
-    return _HTML(content=html, headers={'Cache-Control': 'no-store, no-cache, must-revalidate'})
+    html = html.replace('/static/reader.js', '/static/reader.js?v=' + _js_ver(live_reader_js()))
+    return _cached(request, html, 'text/html; charset=utf-8')
 
 @app.get('/static/reader.js')
-async def reader_js():
+async def reader_js(request: Request):
     """阅读器 JS 逻辑"""
-    from fastapi.responses import Response
-    return Response(content=live_reader_js(), media_type='application/javascript', headers={'Cache-Control':'no-store, no-cache, must-revalidate'})
+    return _cached(request, live_reader_js(), 'application/javascript; charset=utf-8')
 
 @app.get('/static/page-flip.browser.js')
 async def pageflip_lib():
@@ -192,11 +202,11 @@ async def pageflip_lib():
     return Response(content='/* page-flip 未安装：使用内置 CSS 3D 翻页 */', media_type='application/javascript')
 
 @app.get('/settings', response_class=HTMLResponse)
-async def settings_page():
-    return _with_hb(live_settings_html())
+async def settings_page(request: Request):
+    return _cached(request, _with_hb(live_settings_html()), 'text/html; charset=utf-8')
 
 # ── 原有 API（完全兼容旧版前端）──────────────────────────────────────────────
 
 @app.get('/admin', response_class=HTMLResponse)
-async def admin_page():
-    return _with_hb(live_admin_html())
+async def admin_page(request: Request):
+    return _cached(request, _with_hb(live_admin_html()), 'text/html; charset=utf-8')

@@ -158,11 +158,14 @@ def migrate(db_path: Path):
         "SELECT name FROM sqlite_master WHERE type='table' AND name='books_fts'"
     ).fetchone()
     if not fts_exists:
-        c.execute('''CREATE VIRTUAL TABLE books_fts USING fts5(
-            title, author, content,
-            content='',
-            tokenize='unicode61'
-        )''')
+        try:        # trigram：中文任意三字以上片段都能搜（unicode61 把整段汉字当一个词，搜不到）
+            c.execute('''CREATE VIRTUAL TABLE books_fts USING fts5(
+                title, author, content, content='', tokenize='trigram'
+            )''')
+        except sqlite3.OperationalError:
+            c.execute('''CREATE VIRTUAL TABLE books_fts USING fts5(
+                title, author, content, content='', tokenize='unicode61'
+            )''')
         print('  ✅ books_fts FTS5 表已创建')
         print('     ⚠️  FTS 索引为空，需要运行 build_fts_index 来填充')
     else:
@@ -258,6 +261,16 @@ def migrate(db_path: Path):
     )''')
     c.execute('CREATE INDEX IF NOT EXISTS idx_pbatch_kind ON processing_batch(kind, status)')
     print('  ✅ processing_batch 表就绪（处理进度备份/续跑）')
+
+    # ── 9. 置顶收藏作者：v4.7.1 从 localStorage 挪到这里 ──────────────────
+    # 以前置顶收藏只存在浏览器 localStorage，跟着"访问的 origin"走（127.0.0.1:8765 和
+    # :8766 是两个完全独立的档案）——端口一漂移、换个版本包，收藏看起来就凭空丢了。
+    # 挪到 library.db 里，是跟着书库走的持久层，不受端口/浏览器影响。
+    c.execute('''CREATE TABLE IF NOT EXISTS pinned_authors (
+        author      TEXT PRIMARY KEY,
+        pinned_at   TEXT DEFAULT CURRENT_TIMESTAMP
+    )''')
+    print('  ✅ pinned_authors 表就绪（置顶收藏作者持久层，不再随端口/浏览器 origin 丢失）')
 
     conn.commit()
     conn.close()

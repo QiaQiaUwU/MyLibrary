@@ -45,13 +45,19 @@ def build_fts_index(root: Path, limit: int = 0):
     conn = sqlite3.connect(str(db_path))
     conn.row_factory = sqlite3.Row
 
-    # 确保 FTS 表存在
-    conn.execute('''CREATE VIRTUAL TABLE IF NOT EXISTS books_fts USING fts5(
-        title, author, content, content='', tokenize='unicode61'
-    )''')
-
-    # 清空重建
-    conn.execute('DELETE FROM books_fts')
+    # v4.8.7 两个问题：
+    #   · 表是 contentless（content=''）的，这种表不能 DELETE —— 原来的「DELETE FROM books_fts」第二次重建必报错；
+    #   · 分词用的 unicode61：中文没有空格，一整段连在一起的汉字被当成一个词，搜「某个词」永远搜不到。
+    # 现在每次重建都删表重建，分词换成 trigram（任意三个字以上的片段都能搜；SQLite 3.34 以上才有，没有就退回 unicode61）。
+    conn.execute('DROP TABLE IF EXISTS books_fts')
+    try:
+        conn.execute("""CREATE VIRTUAL TABLE books_fts USING fts5(
+            title, author, content, content='', tokenize='trigram'
+        )""")
+    except sqlite3.OperationalError:
+        conn.execute("""CREATE VIRTUAL TABLE books_fts USING fts5(
+            title, author, content, content='', tokenize='unicode61'
+        )""")
 
     rows = conn.execute(
         'SELECT id, title, author, file_path, file_ext FROM books ORDER BY id'
@@ -98,13 +104,10 @@ def build_semantic_index(root: Path, limit: int = 0):
     """构建语义检索索引（DeepSeek embedding API）"""
     import urllib.request
 
-    config_path = Path(__file__).parent / 'config.json'
-    if not config_path.exists():
-        print('❌ config.json 不存在，请先配置 API key')
-        sys.exit(1)
-
-    with open(config_path) as f:
-        config = json.load(f)
+    # 原来读的是 mylib/tools/config.json（不存在）；配置文件在项目根目录，统一走 load_config
+    sys.path.insert(0, str(Path(__file__).resolve().parent.parent / 'core'))
+    from config import load_config
+    config = load_config()
     ai = config.get('ai', {})
     api_key = ai.get('api_key', '')
     base_url = ai.get('base_url', 'https://api.deepseek.com/v1').rstrip('/')

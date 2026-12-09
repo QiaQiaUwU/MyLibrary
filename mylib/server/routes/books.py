@@ -65,7 +65,7 @@ def api_shelf(offset: int = 0, limit: int = 0, q: str = ''):
     except Exception as e:
         # 数据库打不开（最常见：放书的盘没插好 / 盘符变了 / 路径不对），把原因说清楚而不是让前端只显示“加载失败”
         return {'books': [], 'count': 0, 'total': 0, 'offset': offset,
-                'error': f'打不开藏书数据库（{type(e).__name__}: {e}）。请确认放书的硬盘已连接、盘符没变；可在「设置 → 藏书目录」里改路径。'}
+                'error': f'打不开藏书数据库（{type(e).__name__}: {e}）。请确认放书的硬盘已连接、盘符没变；可在「管理 → 书库位置」里改路径。'}
     try:
         # 聚合（笔记数 / 体裁标签）改到拿到"这一页的书"之后再按需算——分页时只对这一页聚合，
         # 不再对 13 万本全表 GROUP BY / JOIN，首屏因此快很多。
@@ -330,6 +330,39 @@ async def api_update(request: Request):
         lib.conn.commit()
     return {'ok': True}
 
+@app.get('/api/pinned_authors')
+async def api_pinned_authors_get():
+    """置顶收藏作者列表——v4.7.1 起存在 library.db 里（不随端口/浏览器 origin 漂移丢失），
+    不再只存前端 localStorage。"""
+    lib = get_lib()
+    # 兜底建表：正常情况下启动时 migrate_db.migrate() 已经建好，这里加一道 IF NOT EXISTS
+    # 保险，即便某次启动跳过了迁移，这个接口自己也能正常工作，不会因为表不存在而报错。
+    lib.conn.execute('''CREATE TABLE IF NOT EXISTS pinned_authors (
+        author TEXT PRIMARY KEY, pinned_at TEXT DEFAULT CURRENT_TIMESTAMP)''')
+    rows = lib.conn.execute('SELECT author FROM pinned_authors ORDER BY pinned_at').fetchall()
+    return {'authors': [r['author'] for r in rows]}
+
+@app.post('/api/pinned_authors')
+async def api_pinned_authors_set(request: Request):
+    """整份覆盖式保存——前端每次改动传完整列表。置顶作者量级很小（几十到几百），
+    整份覆盖比做增量接口更简单可靠，也不用担心多端并发编辑冲突。"""
+    body = await request.json()
+    authors = body.get('authors')
+    if not isinstance(authors, list):
+        raise HTTPException(400, 'authors must be a list')
+    lib = get_lib()
+    lib.conn.execute('''CREATE TABLE IF NOT EXISTS pinned_authors (
+        author TEXT PRIMARY KEY, pinned_at TEXT DEFAULT CURRENT_TIMESTAMP)''')
+    lib.conn.execute('DELETE FROM pinned_authors')
+    seen = set()
+    for a in authors:
+        a = (a or '').strip()
+        if a and a not in seen:
+            seen.add(a)
+            lib.conn.execute('INSERT OR IGNORE INTO pinned_authors(author) VALUES(?)', (a,))
+    lib.conn.commit()
+    return {'ok': True, 'count': len(seen)}
+
 @app.get('/api/tags/taxonomy')
 async def api_tags_taxonomy():
     """返回分维度的标签词库（给前端筛选面板做分类用）。"""
@@ -396,9 +429,19 @@ def _insert_book(lib, abs_path: Path, rel_path: str, title: str, author: str = '
     ext = abs_path.suffix.lower().lstrip('.') or 'txt'
     size = len(data)
     wc = 0
-    if ext in ('txt', 'md', 'html', 'htm'):
+    content_hash = raw_hash
+    # v4.8.0：字数和内容哈希跟批量入库用同一个算法（mylib_core.content_fingerprint）。
+    # 原来这里字数存的是「万字」（别处都是字数）、内容哈希存的是原文件哈希（别处是去空白后的哈希）：
+    # 拖进来的书和批量入库的同一本书，哈希对不上、字数差一万倍，查重的三层都认不出它们是同一本。
+    if ext == 'txt':
         try:
-            wc = len(read_txt(abs_path)) // 10000  # 万字
+            from mylib_core import content_fingerprint
+            _rh, content_hash, _enc, wc = content_fingerprint(abs_path, '.txt')
+        except Exception:
+            wc = 0
+    elif ext in ('md', 'html', 'htm'):
+        try:
+            wc = len(read_txt(abs_path))
         except Exception:
             wc = 0
     now = datetime.now().isoformat(timespec='seconds')
@@ -408,7 +451,7 @@ def _insert_book(lib, abs_path: Path, rel_path: str, title: str, author: str = '
              encoding, word_count, quality_score, source, import_time)
             VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)''',
             (title or abs_path.stem, author or '', abs_path.name, rel_path, size, ext,
-             raw_hash, raw_hash, 'utf-8', wc, 0, source, now))
+             content_hash, raw_hash, 'utf-8', wc, 0, source, now))
         return cur.lastrowid
     except Exception:
         return None

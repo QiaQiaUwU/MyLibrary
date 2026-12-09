@@ -1,18 +1,18 @@
-// ╔══ 70_mood.js —— Quill 情绪光点（v4.3 引入，v4.6.15 按最新反馈重做互动映射）══╗
+// ╔══ 70_mood.js —— Quill 情绪光点（v4.3 引入，v4.6.15 一度简化又在 v4.7.1 改回来）══╗
 // 本文件是 /static/home.js 的一段：后端按文件名顺序拼接后整体下发，无构建步。
 // goo 滤镜让珠子分裂/合并时拉出液桥；三颗珠：主珠 a、副珠 b、小卫星 c（画液尾/雨滴/笑弧凹点用）。
 // 编排：
 //   开心＝粉红，先来几下急促的"喘气"式快速膨缩，再分裂两点拉成微笑弧、转一圈、合回弹一下
 //   低落＝压扁下沉、像水珠一样左右晃两下、滴下一小滴再浮回（蓝）
 //   惊讶＝光源扩大缩小来回果冻弹动（亮金）
-//   害羞＝浅粉，慢慢地浮动几下（呼吸变缓，不是发抖快闪）
+//   害羞＝浅粉，左右摇一摇（不是发抖快闪，是有点不好意思的那种晃）
 //   疑惑＝下点沉底做问号的点、上点转半圈拖出问号的钩（小卫星描尾迹）、歪头起伏两下合回（淡紫）
 // 平时不表演：跟着连接状态走三态灯——接好=绿、待命=暗琥珀、出错=红（老规矩不变）。
-// 情绪只来自真实互动（猜拳骰子赢/输/平、摸头授牌）；点一下光点＝害羞，连点几下（3秒内4次+）＝开心转圈。
+// 情绪来自真实互动：戳光点＝连续戳的前两下害羞、第三下起开心（见下面 qmTap）；
+// 猜拳骰子赢/输/平、长按摸头授牌也各自触发对应情绪。
 // qMood 在 20_quill.js 里有老实现——按"后声明覆盖先声明"的拼接约定，本模块接管它，旧调用点零改动。
 
-const QM_DUR={happy:2800,sad:2400,surprise:1600,shy:3900,confused:2800};
-let _qmTaps=[];   // 彩蛋：3 秒窗口内的点按时间戳
+const QM_DUR={happy:2800,sad:2400,surprise:1600,shy:1500,confused:2800};
 
 function qmInit(){
   const dot=document.querySelector&&document.querySelector('.quill-dot');
@@ -34,12 +34,20 @@ function qmInit(){
   dot.addEventListener&&dot.addEventListener('click',qmTap);
   return dot;
 }
+// v4.7.1：戳一下光点的情绪要循序渐进——连续戳的前两下害羞（浅粉+左右摇），
+// 第三下起才转开心（转圈）。这条 v4.6.15 曾经被简化成"开心"，
+// 理由是"不用记点几下的暗号"——但这正是被反复强调过的具体要求，这次改回来。
+// 计数窗口跟着"停戳多久算重新开始"走：超过 QM_POKE_RESET 没再戳，下次从头（害羞）算起，
+// 不需要真的去记"暗号"，跟点按钮的连续反馈是同一种直觉，不是要用户去背规则。
+const QM_POKE_RESET=3500;
+let _qmPokeN=0,_qmPokeResetT=null;
 function qmTap(e){
   if(e){e.stopPropagation&&e.stopPropagation();}
-  const now=Date.now();
-  _qmTaps=_qmTaps.filter(t=>now-t<3000);_qmTaps.push(now);
-  if(_qmTaps.length>=4){_qmTaps=[];qmPlay('happy');}   // 戳多了：粉红开心，转一圈
-  else qmPlay('shy');                                    // 戳一戳：浅粉害羞，慢慢浮动几下
+  if(window._quillCfgOk!==true)return;   // 没连上：枯黄、戳也没反应
+  if(_qmPokeResetT)clearTimeout(_qmPokeResetT);
+  _qmPokeResetT=setTimeout(()=>{_qmPokeN=0;_qmPokeResetT=null;},QM_POKE_RESET);
+  _qmPokeN++;
+  qmPlay(_qmPokeN<=2?'shy':'happy');   // 前两下害羞摇一摇，第三下开始才开心转圈
 }
 // ── v4.6 · 情绪场感知（轻量本地启发式，不是训练过的模型）──
 // 聊到偏沉重的内容时，戳它/猜拳赢了不该立刻蹦跳卖萌——先把这类"外部触发的欢快反应"压一压，

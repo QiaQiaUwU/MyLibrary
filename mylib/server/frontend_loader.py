@@ -38,6 +38,11 @@ def _home_js_read() -> str:
         pass
     return _read('home/home.js')   # 旧布局兜底
 
+# ── 全站公共样式 + 交互（v4.8.0）：frontend/shared/ui.css、ui.js，注入到每个页面 <head> 最前面 ──
+# token、统一控件、任务条、横向滚动条、下拉都在这两个文件里，各页面不再各写一套。
+def shared_head() -> str:
+    return '<style id="ml-ui">' + _read('shared/ui.css') + '</style><script>' + _read('shared/ui.js') + '</script>'
+
 # 读入并缓存（与旧常量同名，pages.py 直接用）—— 仅作启动兜底，实际页面用下面的 live 函数实时读盘
 HOME_HTML = _read('home/index.html')
 HOME_JS = _home_js_read()

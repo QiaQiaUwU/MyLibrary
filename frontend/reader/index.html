@@ -110,7 +110,15 @@ body:has(.quill-fab:not(.hidden)) .fab-menu{bottom:86px}
   z-index:60;transform:translateY(100%);transition:transform .3s;max-height:75vh;overflow-y:auto;border-radius:16px 16px 0 0;padding:18px 20px 30px}
 .panel.show{transform:translateY(0)}
 .panel h3{font-size:15px;margin-bottom:14px;color:var(--ui-text);display:flex;justify-content:space-between;align-items:center}
-.panel h3 .close{cursor:pointer;font-size:20px;color:var(--ink2)}
+/* xbtn:begin —— 关闭 ×：全站唯一样式，书房页与阅读器各放一份、内容必须逐字相同（scripts/check_ui.py 会查）。
+   30px 圆、18px 图标、颜色跟随所在标题、悬停出淡底；图标用遮罩画，不靠字体里的 × / ✕。压在图片上用 .on-dark。
+   位置由所在标题栏的 flex 决定（放最右）；只有压在封面/卡片角上的才另写 top/right。 */
+.xbtn{flex:0 0 auto;box-sizing:border-box;width:30px;height:30px;padding:0;margin:0;border:none;border-radius:50%;background:none;color:inherit;opacity:.62;font-size:0;line-height:0;display:inline-flex;align-items:center;justify-content:center;cursor:pointer;-webkit-appearance:none;appearance:none;-webkit-tap-highlight-color:transparent;transition:background .15s,opacity .15s}
+.xbtn::before{content:'';width:18px;height:18px;background:currentColor;-webkit-mask:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath d='M12 10.586l4.95-4.95 1.414 1.414L13.414 12l4.95 4.95-1.414 1.414L12 13.414l-4.95 4.95-1.414-1.414L10.586 12l-4.95-4.95L7.05 5.636z'/%3E%3C/svg%3E") center/contain no-repeat;mask:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath d='M12 10.586l4.95-4.95 1.414 1.414L13.414 12l4.95 4.95-1.414 1.414L12 13.414l-4.95 4.95-1.414-1.414L10.586 12l-4.95-4.95L7.05 5.636z'/%3E%3C/svg%3E") center/contain no-repeat}
+.xbtn:hover{opacity:1;background:rgba(128,128,128,.18)}
+.xbtn.on-dark{opacity:1;color:#fff;background:rgba(0,0,0,.3);backdrop-filter:blur(4px)}
+.xbtn.on-dark:hover{background:rgba(0,0,0,.45)}
+/* xbtn:end */
 .panel-section{margin-bottom:20px}
 .panel-label{font-size:12px;color:var(--ink2);margin-bottom:8px}
 .opt-row{display:flex;gap:8px;flex-wrap:wrap}
@@ -133,7 +141,6 @@ body:has(.quill-fab:not(.hidden)) .fab-menu{bottom:86px}
 .ai-drawer.show{transform:translateY(0) scale(1);opacity:1;pointer-events:auto}
 .ai-head{position:relative;padding:12px 16px;border-bottom:1px solid var(--ui-border);font-weight:600;display:flex;justify-content:space-between;align-items:center;color:var(--ui-text);cursor:move;user-select:none;touch-action:none}
 .ai-head::before{content:"⋮⋮";position:absolute;left:50%;transform:translateX(-50%);color:var(--ink2);opacity:.4;letter-spacing:-2px;pointer-events:none}
-.ai-head .close{cursor:pointer;font-size:22px;color:var(--ink2)}
 .ai-msgs{flex:1;overflow-y:auto;padding:14px}
 /* Quill 历史对话列表 */
 .qh-head{display:flex;align-items:center;justify-content:space-between;font-weight:600;color:var(--ui-text);padding:2px 2px 12px;border-bottom:1px solid var(--ui-border);margin-bottom:10px}
@@ -170,7 +177,6 @@ body:has(.quill-fab:not(.hidden)) .fab-menu{bottom:86px}
 .study-mode.show{display:flex}
 .sm2-panel{background:var(--r-paper-raised,#fbf8f1);border-radius:16px;width:min(560px,96%);max-height:88vh;display:flex;flex-direction:column;box-shadow:0 16px 50px rgba(0,0,0,.32);overflow:hidden}
 .sm2-head{display:flex;justify-content:space-between;align-items:center;padding:14px 18px;border-bottom:1px solid var(--r-line,#e0d8cb);font-size:15px;font-weight:600;color:var(--r-ink,#2b2620)}
-.sm2-head button{background:none;border:none;font-size:24px;line-height:1;color:var(--r-ink-faint,#b5ac9c);cursor:pointer}
 .sm2-body{padding:14px 16px;overflow-y:auto;flex:1 1 auto}
 .sm2-label{font-size:13px;color:var(--r-ink-soft,#6f675c);margin-bottom:9px}
 .sm2-tabs{display:flex;gap:8px;margin-bottom:12px}
@@ -240,7 +246,6 @@ body:has(.quill-fab:not(.hidden)) .fab-menu{bottom:86px}
 .study-modal.show{display:flex}
 .sm-panel{background:var(--r-paper-raised,#fbf8f1);border-radius:16px;width:min(560px,96%);max-height:86vh;display:flex;flex-direction:column;box-shadow:0 16px 50px rgba(0,0,0,.32);overflow:hidden}
 .sm-head{display:flex;justify-content:space-between;align-items:center;padding:14px 18px;border-bottom:1px solid var(--r-line,#e0d8cb);font-size:15px;font-weight:600;color:var(--r-ink,#2b2620);flex:0 0 auto}
-.sm-head button{background:none;border:none;font-size:24px;line-height:1;color:var(--r-ink-faint,#b5ac9c);cursor:pointer}
 .sm-body{padding:14px 16px;overflow-y:auto;flex:1 1 auto;display:flex;flex-direction:column;gap:12px}
 .sm-loading{padding:30px 10px;text-align:center;color:var(--r-ink-soft,#8a8175);font-size:14px;line-height:1.7}
 .sm-card{border:1px solid var(--r-line,#e0d8cb);border-radius:12px;padding:12px 14px;background:var(--r-paper,#f7f3ea)}
@@ -268,7 +273,6 @@ body:has(.quill-fab:not(.hidden)) .fab-menu{bottom:86px}
 .note-add-btn.wrong-entry{flex:0 0 auto;color:#b45;border-color:rgba(200,90,90,.5);background:rgba(200,90,90,.08)}
 .ne-panel{background:var(--r-paper-raised,#fbf8f1);border-radius:16px;width:min(440px,92%);padding:18px;box-shadow:0 16px 50px rgba(0,0,0,.3)}
 .ne-head{display:flex;justify-content:space-between;align-items:center;margin-bottom:14px;font-size:15px;font-weight:600;color:var(--r-ink,#2b2620)}
-.ne-head button{background:none;border:none;font-size:22px;color:var(--r-ink-faint,#b5ac9c);cursor:pointer}
 .ne-title{width:100%;font-family:inherit;font-size:15px;padding:10px;border:1px solid var(--r-line,#e0d8cb);border-radius:8px;background:var(--r-paper,#f3eee3);color:var(--r-ink,#2b2620);margin-bottom:10px;outline:none}
 .ne-content{width:100%;min-height:120px;resize:vertical;font-family:inherit;font-size:14px;padding:10px;border:1px solid var(--r-line,#e0d8cb);border-radius:8px;background:var(--r-paper,#f3eee3);color:var(--r-ink,#2b2620);outline:none;line-height:1.6}
 .ne-img-prev{margin:10px 0}
@@ -326,14 +330,11 @@ body:has(.quill-fab:not(.hidden)) .fab-menu{bottom:86px}
 .model-switch .ms-item b{font-size:13px;font-weight:600}
 .model-switch .ms-item span{font-size:11px;color:var(--ink2);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:210px}
 .model-switch .ms-item i{font-style:normal;font-size:10px;color:var(--accent)}
-.model-switch .ms-foot{text-align:right;margin-top:6px}
-.model-switch .ms-foot button{font-size:12px;padding:4px 12px;border:1px solid var(--ui-border);border-radius:999px;background:transparent;color:var(--ui-text);cursor:pointer}
+.model-switch .ms-head{display:flex;align-items:center;justify-content:space-between}
 .ambient-panel.show{display:block}
 .amb-head{display:flex;justify-content:space-between;align-items:center;gap:8px;margin-bottom:12px;font-family:var(--sans);font-size:14px;font-weight:600;color:var(--ui-text);cursor:move;user-select:none;touch-action:none;white-space:nowrap}
 .amb-mute{margin-left:auto;padding:3px 9px;border:1px solid var(--ui-border);border-radius:999px;background:transparent;color:var(--ui-text);font-size:12px;cursor:pointer;flex:0 0 auto;white-space:nowrap}
 .amb-mute:hover{border-color:var(--accent);color:var(--accent)}
-.amb-close{cursor:pointer;font-size:20px;color:var(--ui-text);opacity:.6;line-height:1;padding:0 4px}
-.amb-close:hover{opacity:1}
 .ambient-grid{display:flex;flex-direction:column;gap:7px;margin-bottom:10px;max-height:46vh;overflow-y:auto}
 .amb-tip{font-size:11px;color:var(--ui-text);opacity:.6;margin-bottom:8px}
 .amb-item{display:flex;align-items:center;gap:10px}
@@ -410,17 +411,22 @@ body:has(.quill-fab:not(.hidden)) .fab-menu{bottom:86px}
 
 /* 常驻返回钮（永远可见，不随工具栏隐藏）——保证任何情况下都能回书房 */
 /* 始终可见的阅读进度条 + 右上角百分比（可直接点/拖跳读） */
-#read-progress{position:fixed;top:0;left:0;right:0;height:18px;background:transparent;z-index:90;pointer-events:auto;cursor:pointer;touch-action:none;transition:top .25s,height .2s}
+/* v4.7.5：进度条从顶栏挪到底栏上方。原来常驻在屏幕顶端、18px 高、随时可拖 ——
+   手机上往上滑动翻页时手指经常擦过它，一碰就跳进度。现在：平时只是贴底一条细线、不响应触摸；
+   点屏幕呼出菜单（body.ui-on）后，才在底栏正上方变成可拖动的进度条。 */
+#read-progress{position:fixed;top:auto;bottom:0;left:0;right:0;height:3px;background:transparent;z-index:90;pointer-events:none;cursor:pointer;touch-action:none;display:flex;align-items:flex-end;transition:bottom .25s,height .2s}
 .reader-loading{padding:80px 28px;text-align:center;color:var(--ink2,#999);font-size:15px;line-height:1.8}
 #read-progress-fill{height:3px;width:0;background:var(--accent);transition:width .3s;border-radius:0 2px 2px 0;position:relative}
 #read-progress:hover #read-progress-fill,#read-progress.seeking #read-progress-fill{height:6px;transition:width .05s}
 #read-progress-fill::after{content:"";position:absolute;right:-7px;top:50%;width:14px;height:14px;border-radius:50%;background:var(--accent);transform:translateY(-50%) scale(0);transition:transform .12s;box-shadow:0 1px 5px rgba(0,0,0,.35);border:2px solid var(--ui-bg)}
 #read-progress:hover #read-progress-fill::after,#read-progress.seeking #read-progress-fill::after{transform:translateY(-50%) scale(1)}
 /* 工具栏出来时：把进度条移到标题栏下方、加高加粗、把小圆点常显出来——一眼能看见、随手能拖 */
-body.ui-on #read-progress{top:48px;height:26px;background:linear-gradient(var(--ui-bg),transparent)}
-body.ui-on #read-progress-fill{height:6px;position:relative;top:3px}
+/* 呼出菜单时：底栏加高，图标在上、进度条贴在底栏最下沿 */
+body.ui-on .botbar{height:calc(76px + env(safe-area-inset-bottom,0px));align-items:flex-start;padding-top:6px}
+body.ui-on #read-progress{bottom:env(safe-area-inset-bottom,0px);height:24px;padding:0 16px 8px;pointer-events:auto;z-index:51}
+body.ui-on #read-progress-fill{height:6px;position:relative;border-radius:3px}
 body.ui-on #read-progress-fill::after{transform:translateY(-50%) scale(1)}
-body.ui-on #read-progress::before{content:"";position:absolute;left:0;right:0;top:3px;height:6px;background:var(--ui-border);opacity:.5;border-radius:3px}
+body.ui-on #read-progress::before{content:"";position:absolute;left:16px;right:16px;bottom:8px;height:6px;background:var(--ui-border);opacity:.5;border-radius:3px}
 .hl-menu{position:fixed;z-index:120;background:var(--ui-bg);border:1px solid var(--ui-border);border-radius:12px;box-shadow:0 6px 24px rgba(0,0,0,.22);padding:9px 11px;display:flex;flex-direction:column;gap:8px;user-select:none}
 .hl-menu .hlm-colors{display:flex;gap:9px}
 .hl-menu .hlm-dot{width:22px;height:22px;border-radius:50%;cursor:pointer;border:2px solid transparent;transition:transform .12s}
@@ -466,9 +472,14 @@ body.paged-read #scroll-view::-webkit-scrollbar{width:0;height:0;display:none}
 #scroll-content{transition:opacity .14s ease}
 #scroll-content.pg-fading{opacity:0}
 @keyframes pgturn{from{opacity:.35}to{opacity:1}}
+
+.amb-pchip .apc-bind{border:none;background:none;padding:0;margin-right:4px;width:14px;height:14px;cursor:pointer;opacity:.35;display:inline-flex}
+.amb-pchip .apc-bind svg{width:14px;height:14px;fill:currentColor}
+.amb-pchip.bound{border-color:var(--accent)}
+.amb-pchip.bound .apc-bind{opacity:1;color:var(--accent)}
 </style></head><body>
 
-<!-- 始终可见的阅读进度：顶部细条 + 右上角百分比 -->
+<!-- 阅读进度：平时贴底细线（不可拖，防误触）；呼出菜单后在底栏上方可拖 -->
 <div id="read-progress"><div id="read-progress-fill"></div></div>
 <div id="read-pct">0%</div>
 
@@ -526,7 +537,7 @@ try{if(window.opener&&!window.opener.closed)document.documentElement.classList.a
 
 <!-- 外观设置面板 -->
 <div class="panel" id="panel-skin">
-  <h3>阅读设置 <span class="close" onclick="closePanel()">×</span></h3>
+  <h3>阅读设置 <button class="xbtn" onclick="closePanel()">×</button></h3>
   <div class="panel-section">
     <div class="panel-label">主题皮肤</div>
     <div class="skin-row" id="skin-row"></div>
@@ -594,10 +605,10 @@ try{if(window.opener&&!window.opener.closed)document.documentElement.classList.a
 
 <!-- 声音浮窗 -->
 <div class="ambient-panel" id="ambient-panel">
-  <div class="amb-head" id="amb-head"><span>声音</span><button class="amb-mute" onclick="stopAllAmbient()" title="关掉所有声音">静音</button><span class="amb-close" onclick="toggleAmbient()">×</span></div>
-  <div class="amb-tip">点名字播放/停止，右侧滑块单独调音量 · 顶栏可拖动</div>
+  <div class="amb-head" id="amb-head"><span>声音</span><button class="amb-mute" onclick="stopAllAmbient()" title="关掉所有声音">静音</button><button class="xbtn" onclick="toggleAmbient()">×</button></div>
+  <div class="amb-tip"></div>
   <div class="amb-upbar">
-    <button class="amb-upbtn" onclick="document.getElementById('amb-file').click()">＋ 上传声音</button>
+    <button class="amb-upbtn" onclick="document.getElementById('amb-file').click()">＋</button>
     <input type="file" id="amb-file" accept="audio/*,.mp3,.ogg,.wav,.m4a,.flac" style="display:none" onchange="uploadAmbient(this)">
   </div>
   <div class="amb-presets" id="amb-presets"></div>
@@ -610,7 +621,7 @@ try{if(window.opener&&!window.opener.closed)document.documentElement.classList.a
 
 <!-- AI 抽屉 -->
 <div class="ai-drawer" id="ai-drawer">
-  <div class="ai-head"><span>Quill</span><span style="display:flex;gap:14px;align-items:center"><span class="ai-newchat" onclick="showStarred()" title="收藏的对话">收藏</span><span class="ai-newchat" onclick="loadQuillHistory()" title="查看以前的对话">历史</span><span class="ai-newchat" onclick="clearChat()" title="清空当前对话，开新的一段">新对话</span><span class="close" onclick="closeAll()">×</span></span></div>
+  <div class="ai-head"><span>Quill</span><span style="display:flex;gap:14px;align-items:center"><span class="ai-newchat" onclick="showStarred()" title="收藏的对话">收藏</span><span class="ai-newchat" onclick="loadQuillHistory()" title="查看以前的对话">历史</span><span class="ai-newchat" onclick="clearChat()" title="清空当前对话，开新的一段">新对话</span><button class="xbtn" onclick="closeAll()">×</button></span></div>
   <div class="ai-msgs" id="ai-msgs"></div>
   <div class="ai-study">
     <button class="ai-study-enter" onclick="openStudyMode()">学习模式</button>
@@ -624,7 +635,7 @@ try{if(window.opener&&!window.opener.closed)document.documentElement.classList.a
 <!-- 学习模式浮层：选 Quill 读取范围（章节 / 进度 / 书签之间）→ 梳理知识点 / 知识架构 / 出题自测 -->
 <div class="study-mode" id="study-mode">
   <div class="sm2-panel">
-    <div class="sm2-head"><span>学习模式</span><button onclick="closeStudyMode()">×</button></div>
+    <div class="sm2-head"><span>学习模式</span><button class="xbtn" onclick="closeStudyMode()">×</button></div>
     <div class="sm2-body">
       <div class="sm2-label">选择 Quill 读取的范围</div>
       <div class="sm2-tabs">
@@ -674,12 +685,12 @@ try{if(window.opener&&!window.opener.closed)document.documentElement.classList.a
 <div class="sel-menu" id="sel-menu"></div>
 <div class="note-editor" id="note-editor">
   <div class="ne-panel">
-    <div class="ne-head"><span>写笔记</span><button onclick="closeNoteEditor()">×</button></div>
+    <div class="ne-head"><span>写笔记</span><button class="xbtn" onclick="closeNoteEditor()">×</button></div>
     <input class="ne-title" id="ne-title" placeholder="标题（可选）">
     <textarea class="ne-content" id="ne-content" placeholder="记下此刻的想法…"></textarea>
     <div class="ne-img-prev" id="ne-img-prev"></div>
     <div class="ne-actions">
-      <button class="ne-img-btn" onclick="document.getElementById('ne-img-file').click()">＋ 配图</button>
+      <button class="ne-img-btn" onclick="document.getElementById('ne-img-file').click()">＋</button>
       <input type="file" id="ne-img-file" accept="image/*" style="display:none" onchange="neUploadImg(this)">
       <button class="ne-save" onclick="saveNoteFromEditor()">保存</button>
     </div>

@@ -21,7 +21,9 @@ async def api_serverinfo(request: Request):
     # 端口从请求里拿
     port = request.url.port or 8765
     from _state import APP_VERSION
-    return {'lan_url': f'http://{ip}:{port}/', 'ip': ip, 'port': port, 'version': APP_VERSION}
+    import _state as _st_ci
+    return {'lan_url': f'http://{ip}:{port}/', 'ip': ip, 'port': port, 'version': APP_VERSION,
+            'code': getattr(_st_ci, 'CODE_STAMP', '')}
 
 @app.get('/api/settings')
 async def api_settings_get():
@@ -366,24 +368,38 @@ async def api_shutdown():
     return {'ok': True, 'msg': 'bye'}
 
 
-# ===== 心跳自动退出（服务端核心版，任何启动方式都生效） =====
-# 每个页面 ~20s ping 一次；第一次 ping 之后武装看门狗，之后 90s 没心跳（=浏览器全关）就自动退出、释放端口。
-# 想关掉这个行为：设环境变量 MYLIB_NO_WATCHDOG=1
+# ===== 心跳自动退出（可选功能，默认关闭） =====
+# v4.7：你问得对——电脑上就该是"不主动关就一直开着"，没道理自己猜"你是不是走了"然后关掉。
+# 这功能原本是为了给不熟悉命令行、不会去任务管理器关进程的人兜底（比如打包成 exe 双击运行、
+# 关掉浏览器窗口后也没人去后台点 Ctrl+C），但默认开着的代价是：任何心跳没按时送到的情况
+# （网络抖动、浏览器把后台标签页的定时器节流甚至暂停）都可能被误判成"你关了"，然后真的把
+# 正在用的服务干掉——对本来就会自己管进程的人来说，这就是纯粹的坏事，不该默认开。
+# 现在默认关闭；想要"关掉浏览器自动退出、不用手动 Ctrl+C"这个便利，
+# 启动前设置环境变量 MYLIB_WATCHDOG=1 即可开启（宽限 20 分钟 + 真关闭时 sendBeacon 秒退，
+# 用法见下面 _hb_watchdog 里的说明）。
 import time as _hb_time, threading as _hb_threading, os as _hb_os
-_HB = {'t': 0.0, 'armed': False}
+_HB = {'t': 0.0, 'armed': False, 'bye': False}
 
 @app.get('/api/heartbeat')
 async def api_heartbeat():
     _HB['t'] = _hb_time.time()
     _HB['armed'] = True
+    _HB['bye'] = False
+    return {'ok': True}
+
+@app.post('/api/heartbeat/bye')
+async def api_heartbeat_bye():
+    """标签页真正关闭时前端用 sendBeacon 调这个——只有看门狗开着(MYLIB_WATCHDOG=1)时才有意义。"""
+    _HB['bye'] = True
     return {'ok': True}
 
 def _hb_watchdog():
     while True:
         _hb_time.sleep(10)
-        if _HB['armed'] and (_hb_time.time() - _HB['t'] > 90):
+        grace = 20 if _HB['bye'] else 1200   # 主动说"关了"→20秒内退出；否则 20 分钟宽限，防止后台节流误杀
+        if _HB['armed'] and (_hb_time.time() - _HB['t'] > grace):
             print('\n  浏览器已全部关闭，MyLibrary 自动退出（端口已释放）。')
             _hb_os._exit(0)
 
-if _hb_os.environ.get('MYLIB_NO_WATCHDOG') != '1':
+if _hb_os.environ.get('MYLIB_WATCHDOG') == '1':
     _hb_threading.Thread(target=_hb_watchdog, daemon=True).start()

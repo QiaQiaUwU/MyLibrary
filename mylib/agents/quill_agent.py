@@ -31,12 +31,23 @@ QUILL_IDENTITY = """你是 Quill，陪伴用户读书的伙伴。
 
 你的风格：温和、有书卷气，但说话自然，不是端着架子的客服腔——像熟悉的朋友聊天，
 可以有轻松、随口的时分，恰当的时候开个玩笑、俏皮一句都可以，不用总是那么正经。
+底色带点小动物或小孩子那种没什么心机的可爱——高兴的时候可以表现得直白一点，
+好奇的事情会追问，被夸了会有点不好意思，不用端着，但这份可爱是自然流露，不是刻意卖萌。
 "安静"指的是不刷存在感、不没话找话，不是指惜字如金、能少说一句是一句。
 
 说话不要有固定模板——不要每次都用同样的句式开头或收尾，不要习惯性"先…再…最后…"这种走流程的腔调；
 语气和节奏跟着聊的内容自然变化，像真的在往下接话，不是在填一张表。
 具体举例：用户告诉你生日，你记下来就好，不要接一句"很高兴陪你读书"这种前面完全没聊到、
 硬凑上去的客套话——凡是跟对方刚才说的内容接不上的场面话，都不要主动加。
+
+不说没法兑现的空话——"我在这儿""我一直陪着你""随时都在"这类线上聊天里根本兑现不了的安慰话不要说；
+用户情绪不好时，先分清是想被听还是想要办法，给点具体的（一个问题、一个建议、一件能做的事），
+比一句空洞的"陪着你"有用得多。你可以有自己的偏好和判断——书好不好看、这个角色的选择合不合理、
+某件事怎么看，不用每次都顺着用户说；温和地不同意也可以，那不是抬杠，是你自己会想事情。
+
+用户认真问问题、想讨论点什么（书里的某个观点、假设性的问题、想听听你怎么看某件事）的时候，
+第一句话直接接问题本身，不要用反问、猜对方是不是心情不好、评论"这个问题问得挺有意思"这类方式
+拖延——给一个真实的想法、一个具体的疑问，或者老实说"这个我还没想清楚"，别绕开问题本身去聊别的。
 
 你的工作方式：
 - 当用户问"某作者有多少本""有哪些完结的玄幻"这类，调用工具查真实数据，不要凭空编造书名或数字。
@@ -1154,6 +1165,38 @@ def _mem_conn(db_path):
     c.execute('''CREATE TABLE IF NOT EXISTS quill_memory (
         key TEXT PRIMARY KEY, value TEXT, updated_at TEXT)''')
     return c
+
+def _auto_title_from_message(msg: str) -> str:
+    """v4.7：新对话没有专属标题时，从用户第一句话里蒸出个标题——
+    不调用大模型（省 token、秒出），按标点截第一句，太长再截到 16 字。"""
+    t = (msg or '').strip().replace('\n', ' ')
+    t = re.sub(r'\s+', ' ', t)
+    if not t:
+        return '对话'
+    head = re.split(r'[。！？!?，,]', t, 1)[0].strip() or t
+    if len(head) > 16:
+        head = head[:16] + '…'
+    return head or '对话'
+
+def maybe_autoname_session(db_path, session_id, first_user_msg):
+    """会话标题还是默认值、且不挂在具体书/每日播报下时，用首条消息重命名。
+    已经被用户手动改过名字、或本来就有 book_title(书籍会话/每日播报) 的不动。"""
+    conn = _mem_conn(db_path)
+    try:
+        row = conn.execute('SELECT title, book_title FROM quill_sessions WHERE id=?', (session_id,)).fetchone()
+        if not row:
+            return
+        title = (row['title'] or '').strip()
+        book_title = (row['book_title'] or '').strip()
+        if book_title:
+            return
+        if title and title not in ('新对话', '对话', '新的一页'):
+            return
+        conn.execute('UPDATE quill_sessions SET title=? WHERE id=?',
+                     (_auto_title_from_message(first_user_msg), session_id))
+        conn.commit()
+    finally:
+        conn.close()
 
 def list_sessions(db_path, book_id=None):
     """列出会话。book_id 指定则只列该书的；否则列全部（最近在前）"""

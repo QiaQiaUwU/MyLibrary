@@ -292,6 +292,13 @@ console.log('✓ 顶层加载无异常');
       if(/黄历|八字|流日/.test(filledMsg))throw new Error('塔罗不该再提黄历/八字/流日——那是每日一签的范畴:'+filledMsg);
     }finally{global.closeTarot=_close;global.quillFill=_fill;}
   });
+  await run('发图后聊天气泡里真的能看到这张图（之前只发给了 API，界面上从来没渲染过）',()=>{
+    const box=document.getElementById('quill-msgs');box.innerHTML='';
+    const d=addQuillMsg('这是什么书','user',101,false,'data:image/png;base64,AAAA');
+    const found=d.children.some(c=>c.className==='qm-img');
+    if(!found)throw new Error('图片元素没有被插入消息气泡里');
+    box.innerHTML='';
+  });
   await run('撤回/重新生成：DOM 联动对不对',async()=>{
     const box=document.getElementById('quill-msgs');
     box.innerHTML='';   // 清空上面几个测试可能留下的旧消息
@@ -365,12 +372,10 @@ console.log('✓ 顶层加载无异常');
     const diff=Math.min(Math.abs(hCare-hStandby),360-Math.abs(hCare-hStandby));
     if(diff<15)throw new Error(`care(${care[1]}, H=${hCare.toFixed(0)}) 和 standby(${standby[1]}, H=${hStandby.toFixed(0)}) 色相太接近(仅差${diff.toFixed(0)}°)，还是分不清`);
   });
-  await run('情绪光点：单戳=害羞、连戳4+=开心转圈（这轮反复确认过的映射，钉一个回归测试）',()=>{
+  await run('情绪光点：点一下光点就是开心，不用记点几下的暗号（上一版4连点的隐藏手势太不好发现，简化掉了）',()=>{
     const src=qmTap.toString();
-    if(!/_qmTaps\.length>=4/.test(src))throw new Error('触发阈值不是 4 次了，映射改动了没同步测试');
-    const m=src.match(/_qmTaps\.length>=4\)\{[^}]*qmPlay\('(\w+)'\)/);
-    if(!m||m[1]!=='happy')throw new Error('连戳 4+ 次应该触发 happy，实际:'+(m&&m[1]));
-    if(!/else qmPlay\('shy'\)/.test(src))throw new Error('单戳应该触发 shy，代码里没找到');
+    if(!/qmPlay\('happy'\)/.test(src))throw new Error('点一下应该直接触发 happy');
+    if(/_qmTaps/.test(src))throw new Error('不该再依赖点按次数计数了，这个变量应该已经清掉');
   });
   await run('情绪光点：六态映射 + 桩环境安静跳过',()=>{
     for(const fn of ['qMood','qmPlay','qmInit','qmTap','qmScanSentiment','qmSomberActive'])
